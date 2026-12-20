@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews the current branch's changes for bugs, security and reliability issues, and convention violations. Use after finishing an issue and before /ship.
+description: Reviews the current branch's changes for bugs, security and reliability issues, and convention violations. Use after finishing an issue and before /ship-issue.
 tools: Read, Grep, Glob, Bash
 ---
 
