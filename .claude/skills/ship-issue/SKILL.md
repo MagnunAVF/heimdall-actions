@@ -1,5 +1,5 @@
 ---
-name: ship
+name: ship-issue
 description: Commit the current work, push the branch, and open a pull request into dev for an ENG issue.
 argument-hint: "ENG-<n>"
 disable-model-invocation: true
