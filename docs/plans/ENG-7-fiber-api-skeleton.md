@@ -89,7 +89,7 @@ calls `Serve`, and logs `shutdown complete`.
 | 14 | Bad `HEIMDALL_SHUTDOWN_TIMEOUT` | error naming the variable |
 | 15 | Unknown flag | error |
 | 16 | Unlistenable address | error |
-| 17 | `-addr 127.0.0.1:0`, `/healthz` 200, cancel | nil in under 5 s; `shutdown complete` logged |
+| 17 | Serve `/healthz` (200), then cancel; address from `-addr`, from `HEIMDALL_API_ADDR`, and `-addr` winning over an invalid env value | nil in under 5 s; `shutdown complete` logged |
 
 ## Tasks
 
