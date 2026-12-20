@@ -18,13 +18,31 @@ export interface RequestOptions {
 
 const API_BASE = '/api';
 
+/** Returns a valid access token, refreshing it first if needed. */
+export type AccessTokenProvider = () => Promise<string>;
+
+let accessTokenProvider: AccessTokenProvider | null = null;
+
+/**
+ * Registers the source of the bearer token sent on every request (set by the auth provider
+ * once the user is logged in). Pass null to stop sending it.
+ */
+export function setAccessTokenProvider(provider: AccessTokenProvider | null): void {
+  accessTokenProvider = provider;
+}
+
 /**
  * The one fetch wrapper for the Heimdall API. `path` is relative to /api (e.g. "/v1/me").
  * The response type T is not validated at runtime: callers own the contract with the API.
  * Non-2xx responses throw ApiError; network errors and aborts propagate unchanged.
+ * With a registered AccessTokenProvider, the request carries `Authorization: Bearer <token>`;
+ * if the provider rejects, so does the request, before anything is sent.
  */
 export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' });
+  if (accessTokenProvider) {
+    headers.set('Authorization', `Bearer ${await accessTokenProvider()}`);
+  }
   const init: RequestInit = { method: opts.method ?? 'GET', headers };
   if (opts.body !== undefined) {
     headers.set('Content-Type', 'application/json');
