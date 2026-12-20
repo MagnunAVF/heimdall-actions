@@ -13,4 +13,4 @@ resolve it first with `scripts/eng-issue.sh $ARGUMENTS` (prints <number>).
 4. Add a table row or test that reproduces the bug; show it failing with `go test -run`
    (or `npm test -- <name>` inside web/).
 5. Fix the root cause, not the symptom. Run `make check`.
-6. Stop and tell me it's ready for /ship.
+6. Stop and tell me it's ready for /ship-issue.
