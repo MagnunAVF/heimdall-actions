@@ -56,6 +56,9 @@ type Store interface {
 	ListAllowedImages(ctx context.Context) ([]AllowedImage, error)
 	CreateExecution(ctx context.Context, p CreateExecutionParams) (Execution, error)
 	GetExecution(ctx context.Context, id uuid.UUID) (Execution, error)
+	// WithTx runs fn on a Store bound to one transaction: commit when fn returns nil, rollback
+	// when it returns an error or panics. Nested calls use savepoints.
+	WithTx(ctx context.Context, fn func(Store) error) error
 }
 
 // conn is what Postgres runs on: a pool, or a transaction inside WithTx.

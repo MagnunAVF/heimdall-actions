@@ -41,7 +41,8 @@ func New(pool *pgxpool.Pool) *Postgres
 - `UpsertUser` is `INSERT … ON CONFLICT (sub) DO UPDATE` (username, email, `updated_at`).
 - `ListAllowedImages` is ordered by image.
 - `WithTx` commits when `fn` returns nil and rolls back when it returns an error or panics (the
-  panic is re-raised). A nested `WithTx` uses a savepoint (pgx `Tx.Begin`).
+  panic is re-raised). A nested `WithTx` uses a savepoint (pgx `Tx.Begin`). The rollback uses
+  a context detached from the caller's (5 s timeout), so it still runs after a cancellation.
 
 Error mapping (every method; the original error stays in the chain):
 
@@ -74,6 +75,7 @@ Unit (`make check`, no database):
 | | fn panics | rollback, panic re-raised |
 | | Begin fails | fn not called, error returned |
 | | Commit fails | error returned |
+| | ctx cancelled inside fn | rollback still runs (detached context, 5 s timeout) |
 
 Integration (`internal/store/store_integration_test.go`, `//go:build integration`, throwaway
 database `heimdall_store_test`, migrated with `Migrate`; `DATABASE_URL` overrides the Compose
@@ -90,7 +92,7 @@ default):
 | ListAllowedImages | empty; fixtures → sorted by image |
 | CreateExecution | UUID and status `pending`; unknown pipeline → ErrNotFound |
 | GetExecution | found; missing → ErrNotFound |
-| WithTx | error → rolled back; nil → committed; panic → rolled back; inner error rolls back only the savepoint |
+| WithTx | error → rolled back; nil → committed; panic → rolled back; failed statement → rolled back; inner error rolls back only the savepoint |
 
 ## Tasks
 
