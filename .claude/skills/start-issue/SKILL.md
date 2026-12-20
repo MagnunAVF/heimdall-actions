@@ -24,4 +24,4 @@ resolve it first with `scripts/eng-issue.sh $ARGUMENTS` (prints <number>).
    tasks, approved decisions) and keep it in sync if the API changes during implementation;
    commit it with the issue's docs task. Then tests first (show them failing for the right
    reason), then the implementation, then `make check` until green.
-6. Summarize what changed and what I should double-check. Don't ship; I'll run /ship.
+6. Summarize what changed and what I should double-check. Don't ship; I'll run /ship-issue.
