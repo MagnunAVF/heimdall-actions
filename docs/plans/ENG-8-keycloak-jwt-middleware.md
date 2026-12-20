@@ -45,7 +45,15 @@ type Claims struct {
 
 func NewVerifier(cfg Config) (*Verifier, error) // errs.ErrInvalidInput on bad config; no I/O
 func (v *Verifier) Verify(ctx context.Context, raw string) (Claims, error)
+func DefaultJWKSURL(issuer string) string // issuer + "/protocol/openid-connect/certs"
+
+const DefaultClockSkew, DefaultRefreshInterval, DefaultMinRefreshInterval // 30s, 10m, 15s
 ```
+
+`internal/api/auth/authtest` (test-only helpers, shared by the `auth` and `api` tests):
+`NewKey`, `NewJWKS` (an `httptest` JWKS that counts fetches, rotates keys with `SetKeys` and
+fails with `SetDown`), `Claims`, `Sign` and `SignWith` (hand-built compact JWS, so tests can
+forge `alg: none`, HS256 and RS512 tokens).
 
 `Verify` errors wrap `errs.ErrUnauthorized` with a reason from a fixed set (`malformed`,
 `algorithm`, `unknown kid`, `signature`, `expired`, `not yet valid`, `issuer`, `audience`,
@@ -55,7 +63,10 @@ cached. Order: parse the JWS header, reject any `alg` but RS256, look up the key
 (forced refresh at most once per `MinRefreshInterval`), verify signature and claims.
 
 The key source is a lazy cache on top of `jwk.Parse` over the configured HTTP client: a mutex,
-no background goroutine. A failed refresh keeps the cached keys.
+no background goroutine. Every fetch attempt, failed or not, counts toward
+`MinRefreshInterval`, so neither bad tokens nor a down Keycloak make the API hammer the JWKS
+endpoint. A failed refresh keeps the cached keys. Only RSA keys with `use` unset or `sig` are
+used; any other key under the token's `kid` counts as an unknown kid.
 
 `internal/api`:
 
@@ -76,7 +87,7 @@ HTTP:
 |---|---|---|
 | `GET /healthz`, `GET /readyz` | none | unchanged |
 | `GET /api/v1/me` | Bearer | 200, verified claims as JSON |
-| `/api/v1/*`, bad or missing token | | 401 `{"error":"unauthorized"}`, `WWW-Authenticate: Bearer` (`error="invalid_token"` when a token was sent) |
+| `/api/v1/*`, bad or missing token | | 401 `{"error":"unauthorized"}`, `WWW-Authenticate: Bearer realm="heimdall"` (plus `error="invalid_token"` when a header was sent) |
 | `/api/v1/*`, JWKS unreachable, nothing cached | | 503 `{"error":"service unavailable"}` |
 
 The scheme is case-insensitive; the token must be a single field. Every 401 has the same body;
@@ -124,7 +135,11 @@ can go down):
 10. Logs never contain the raw token, email, preferred_username or name; the request log has
     `sub` on success and the rejection has `reason`.
 
-`cmd/api`: OIDC defaults; bad `HEIMDALL_OIDC_CLOCK_SKEW` and bad issuer URL are config errors.
+`cmd/api` (`cmd/api/oidc_test.go`): OIDC defaults and env overrides; a bad or negative
+`HEIMDALL_OIDC_CLOCK_SKEW`, a relative issuer and a non-http JWKS URL are config errors
+before listening; a running server answers 401 on `/api/v1/*` with an unreachable issuer. An
+empty variable means unset (the `config` package convention), so an empty
+`HEIMDALL_OIDC_AUDIENCE` falls back to `heimdall-api`.
 
 Integration (`//go:build integration`, `test/integration/api/`): a real `alice` token through the
 code + PKCE flow; `/api/v1/me` 200 with `sub` and `aud` containing `heimdall-api`; no token 401;
