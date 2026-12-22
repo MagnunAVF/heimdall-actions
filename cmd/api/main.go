@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/MagnunAVF/heimdall-actions/internal/api"
+	"github.com/MagnunAVF/heimdall-actions/internal/api/auth"
 	"github.com/MagnunAVF/heimdall-actions/internal/platform/config"
 	"github.com/MagnunAVF/heimdall-actions/internal/platform/obs"
 )
@@ -24,11 +25,17 @@ type Config struct {
 	Addr            string        // HEIMDALL_API_ADDR, or -addr
 	LogLevel        slog.Level    // HEIMDALL_LOG_LEVEL
 	ShutdownTimeout time.Duration // HEIMDALL_SHUTDOWN_TIMEOUT
+	OIDCIssuer      string        // HEIMDALL_OIDC_ISSUER: the Keycloak realm URL, exact `iss`
+	OIDCAudience    string        // HEIMDALL_OIDC_AUDIENCE: required in `aud`
+	OIDCJWKSURL     string        // HEIMDALL_OIDC_JWKS_URL: empty derives it from the issuer
+	OIDCClockSkew   time.Duration // HEIMDALL_OIDC_CLOCK_SKEW
 }
 
 const (
 	defaultAddr            = ":8081" // Keycloak owns 8080 in the local stack.
 	defaultShutdownTimeout = 5 * time.Second
+	defaultOIDCIssuer      = "http://localhost:8080/realms/heimdall"
+	defaultOIDCAudience    = "heimdall-api"
 )
 
 func main() {
@@ -49,6 +56,18 @@ func run(ctx context.Context, args []string, lookup config.LookupFunc, stderr io
 	}
 	log := obs.NewLogger(stderr, cfg.LogLevel)
 
+	// No I/O here: the JWKS is fetched on first use, so the API starts without Keycloak.
+	verifier, err := auth.NewVerifier(auth.Config{
+		Issuer:    cfg.OIDCIssuer,
+		Audience:  cfg.OIDCAudience,
+		JWKSURL:   cfg.OIDCJWKSURL,
+		ClockSkew: cfg.OIDCClockSkew,
+		Logger:    log,
+	})
+	if err != nil {
+		return fmt.Errorf("building token verifier: %w", err)
+	}
+
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", cfg.Addr)
 	if err != nil {
@@ -56,7 +75,7 @@ func run(ctx context.Context, args []string, lookup config.LookupFunc, stderr io
 	}
 	log.InfoContext(ctx, "listening", "addr", ln.Addr().String())
 
-	app := api.New(api.Options{Logger: log})
+	app := api.New(api.Options{Logger: log, Verifier: verifier})
 	if err := api.Serve(ctx, app, ln, cfg.ShutdownTimeout); err != nil {
 		return fmt.Errorf("running api: %w", err)
 	}
@@ -78,6 +97,14 @@ func loadConfig(args []string, lookup config.LookupFunc, stderr io.Writer) (Conf
 		Addr:            e.String("HEIMDALL_API_ADDR", defaultAddr),
 		LogLevel:        e.LogLevel("HEIMDALL_LOG_LEVEL", slog.LevelInfo),
 		ShutdownTimeout: e.Duration("HEIMDALL_SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
+		OIDCAudience:    e.String("HEIMDALL_OIDC_AUDIENCE", defaultOIDCAudience),
+		OIDCClockSkew:   e.Duration("HEIMDALL_OIDC_CLOCK_SKEW", auth.DefaultClockSkew),
+	}
+	if u := e.URL("HEIMDALL_OIDC_ISSUER", defaultOIDCIssuer); u != nil {
+		cfg.OIDCIssuer = u.String()
+	}
+	if u := e.URL("HEIMDALL_OIDC_JWKS_URL", ""); u != nil {
+		cfg.OIDCJWKSURL = u.String()
 	}
 	if err := e.Err(); err != nil {
 		return Config{}, fmt.Errorf("loading config: %w", err)
