@@ -101,6 +101,13 @@ Tests 7–24 use `vi.mock('keycloak-js')`; 19–22 also `vi.mock` the `src/api/m
 4. `/me` page, routes, layout user menu and logout, `main.tsx` wiring, `.env.example`, README
    (tests 19–24).
 
+## Dependencies
+
+- `keycloak-js` (`^26.2.5`, runtime) is the only new package. It is pre-approved: it is on the
+  M1 approved dependency list (`docs/milestones/M1.md`, "Open questions", web list), and the
+  2026-10-15 decision "The dependency list under Open questions is approved" covers it. No
+  other package was added.
+
 ## Approved decisions
 
 - `/api/v1/me` returns JSON with at least `sub`, `username` and `email` (string or null). ENG-14
