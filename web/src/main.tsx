@@ -4,6 +4,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router';
 
+import { AuthProvider } from './auth/AuthProvider';
+import { createKeycloak } from './auth/keycloak';
 import { routes } from './routes';
 
 const container = document.getElementById('root');
@@ -12,9 +14,12 @@ if (!container) {
 }
 
 const router = createBrowserRouter(routes);
+const keycloak = createKeycloak();
 
 createRoot(container).render(
   <StrictMode>
-    <RouterProvider router={router} />
+    <AuthProvider keycloak={keycloak}>
+      <RouterProvider router={router} />
+    </AuthProvider>
   </StrictMode>,
 );
