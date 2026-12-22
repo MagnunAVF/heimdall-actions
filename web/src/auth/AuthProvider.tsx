@@ -72,14 +72,18 @@ export function AuthProvider({ keycloak, children }: { keycloak: Keycloak; child
 
   useEffect(() => {
     let active = true;
+    let disconnect: (() => void) | undefined;
     initOnce(keycloak).then(
       (authenticated) => {
         if (!active) return;
-        setSession(
-          authenticated
-            ? { status: 'authenticated', username: usernameOf(keycloak) }
-            : { status: 'unauthenticated' },
-        );
+        if (!authenticated) {
+          setSession({ status: 'unauthenticated' });
+          return;
+        }
+        // Connect before publishing the session: child effects (e.g. useApi on /me) run before
+        // this component's effects, so their first request must already find the token source.
+        disconnect = connectSession(keycloak);
+        setSession({ status: 'authenticated', username: usernameOf(keycloak) });
       },
       (err: unknown) => {
         if (active) setSession({ status: 'error', error: toError(err, 'Keycloak init failed') });
@@ -87,14 +91,9 @@ export function AuthProvider({ keycloak, children }: { keycloak: Keycloak; child
     );
     return () => {
       active = false;
+      disconnect?.();
     };
   }, [keycloak]);
-
-  const authenticated = session.status === 'authenticated';
-  useEffect(
-    () => (authenticated ? connectSession(keycloak) : undefined),
-    [keycloak, authenticated],
-  );
 
   const value = useMemo<AuthState>(() => {
     switch (session.status) {

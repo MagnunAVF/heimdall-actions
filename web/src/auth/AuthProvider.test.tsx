@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { StrictMode, useEffect } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type AccessTokenProvider, setAccessTokenProvider } from '../api/client';
@@ -30,6 +30,17 @@ function Probe() {
     default:
       return <p>{auth.status}</p>;
   }
+}
+
+/** Records, from a child effect, whether a token provider was registered by then. */
+function ChildEffectProbe({ seen }: { seen: boolean[] }) {
+  const auth = useAuth();
+  useEffect(() => {
+    if (auth.status === 'authenticated') {
+      seen.push(setProviderMock.mock.calls.some(([p]) => p !== null));
+    }
+  }, [auth.status, seen]);
+  return null;
 }
 
 function registeredProvider(): AccessTokenProvider {
@@ -150,5 +161,21 @@ describe('AuthProvider', () => {
     unmount();
 
     expect(setProviderMock).toHaveBeenLastCalledWith(null);
+  });
+
+  it('registers the token provider before children react to the authenticated session', async () => {
+    const { keycloak } = setupKeycloak({ authenticated: true });
+    const seen: boolean[] = [];
+
+    render(
+      <AuthProvider keycloak={keycloak}>
+        <ChildEffectProbe seen={seen} />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(seen).not.toHaveLength(0);
+    });
+    expect(seen).toEqual([true]);
   });
 });
