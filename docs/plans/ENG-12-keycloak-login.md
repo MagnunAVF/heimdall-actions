@@ -20,7 +20,7 @@ export function setAccessTokenProvider(p: AccessTokenProvider | null): void;
 
 // api/me.ts
 export interface Me { sub: string; username: string; email: string | null }
-export function getMe(signal: AbortSignal): Promise<Me>; // GET /api/v1/me
+export function getMe(signal: AbortSignal): Promise<Me>; // GET /api/v1/me, normalized
 
 // auth/keycloak.ts
 export function createKeycloak(): Keycloak;
@@ -43,6 +43,8 @@ Behaviour:
 - `apiRequest` awaits the registered provider before each request and sends
   `Authorization: Bearer <token>`. With no provider, no header. If the provider rejects, the
   request rejects with that error and `fetch` is not called.
+- `getMe` accepts both the ENG-8 claims shape and the agreed shape: `username` is
+  `username ?? preferred_username ?? sub`, a missing `email` becomes null (added 2026-12-22).
 - `createKeycloak()` uses `VITE_KEYCLOAK_URL` (default `http://localhost:8080`); realm and client
   id are constants.
 - `AuthProvider` calls `init({ pkceMethod: 'S256', checkLoginIframe: false })` once per instance
@@ -66,6 +68,9 @@ Behaviour:
 | 4 | 〃 | Provider rejects: `apiRequest` rejects with that error, `fetch` not called |
 | 5 | 〃 | `setAccessTokenProvider(null)` removes the header |
 | 6 | `api/me.test.ts` | `getMe` calls `apiRequest('/v1/me', { signal })` |
+| 6a | 〃 | ENG-8 claims (`preferred_username`, no `email`) → `username`, `email: null` |
+| 6b | 〃 | `username` wins over `preferred_username` |
+| 6c | 〃 | No username at all → `sub` |
 | 7 | `auth/AuthProvider.test.tsx` | Loading, then `init` once with PKCE S256 even under StrictMode |
 | 8 | 〃 | `init` → true: authenticated, username from `preferred_username`, provider registered |
 | 9 | 〃 | `init` → false: unauthenticated |
@@ -75,6 +80,7 @@ Behaviour:
 | 13 | 〃 | `onTokenExpired` triggers `updateToken` |
 | 14 | 〃 | `logout()` calls `keycloak.logout({ redirectUri: origin + '/' })` |
 | 15 | 〃 | Unmount clears the token provider |
+| 15a | 〃 | Token provider is registered before children's effects see `authenticated` (added 2026-12-22) |
 | 16 | `auth/RequireAuth.test.tsx` | Unauthenticated: `login` with the current URL, children hidden |
 | 17 | 〃 | Authenticated: children rendered |
 | 18 | 〃 | Loading: spinner, no `login` |
@@ -98,7 +104,9 @@ Tests 7–24 use `vi.mock('keycloak-js')`; 19–22 also `vi.mock` the `src/api/m
 ## Approved decisions
 
 - `/api/v1/me` returns JSON with at least `sub`, `username` and `email` (string or null). ENG-14
-  may add fields (`id`, `created_at`, ...); ENG-8 maps `preferred_username` to `username`.
+  may add fields (`id`, `created_at`, ...).
+- 2026-12-22: ENG-8 merged returning raw claims (`preferred_username`), so `getMe` normalizes
+  both shapes instead of ENG-8 changing.
 - Only `/me` (and later feature pages) require login; home and 404 stay public, so the existing
   Layout/NotFound tests keep rendering `routes` without a provider.
 - No `onLoad` in `init`: no silent SSO check; `RequireAuth` calls `login()` when needed, and
