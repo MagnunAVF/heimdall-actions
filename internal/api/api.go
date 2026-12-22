@@ -24,10 +24,14 @@ const (
 type Options struct {
 	// Logger receives request logs and recovered panics. Required.
 	Logger *slog.Logger
+	// Verifier checks bearer tokens on every /api/v1 route. nil fails closed: every /api/v1
+	// request gets 401.
+	Verifier TokenVerifier
 }
 
 // New builds the API app: request id, request logging, panic recovery, a JSON error handler
-// and the routes.
+// and the routes. /healthz and /readyz are open; everything under /api/v1, including unknown
+// paths, requires a valid bearer token.
 func New(opts Options) *fiber.App {
 	log := opts.Logger
 	app := fiber.New(fiber.Config{
@@ -44,6 +48,9 @@ func New(opts Options) *fiber.App {
 
 	app.Get("/healthz", healthz)
 	app.Get("/readyz", readyz)
+
+	v1 := app.Group("/api/v1", requireAuth(opts.Verifier, log))
+	v1.Get("/me", me)
 
 	return app
 }
