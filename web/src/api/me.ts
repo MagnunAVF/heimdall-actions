@@ -8,8 +8,8 @@ export interface Me {
 }
 
 /**
- * The fields GET /api/v1/me may carry. Until ENG-14 the API returns the verified token claims
- * (`preferred_username`, `email` omitted when empty); afterwards the stored user (`username`).
+ * The fields of GET /api/v1/me the app uses. The API returns the stored user (`username`, `email`
+ * null when unset); the token-claims names it used before are still accepted.
  */
 interface MeResponse {
   sub: string;

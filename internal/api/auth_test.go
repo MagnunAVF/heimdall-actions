@@ -28,6 +28,8 @@ type authFixture struct {
 	key  authtest.Key
 	jwks *authtest.JWKS
 	now  time.Time
+
+	store *fakeStore
 }
 
 func newAuthApp(t *testing.T) *authFixture {
@@ -43,8 +45,9 @@ func newAuthApp(t *testing.T) *authFixture {
 	})
 	require.NoError(t, err)
 	logs := &logBuffer{}
-	app := api.New(api.Options{Logger: obs.NewLogger(logs, slog.LevelDebug), Verifier: v})
-	return &authFixture{app: app, logs: logs, key: key, jwks: jwks, now: now}
+	st := &fakeStore{}
+	app := api.New(api.Options{Logger: obs.NewLogger(logs, slog.LevelDebug), Verifier: v, Store: st})
+	return &authFixture{app: app, logs: logs, key: key, jwks: jwks, now: now, store: st}
 }
 
 func (f *authFixture) claims() map[string]any { return authtest.Claims(f.now.Unix()) }
@@ -86,7 +89,7 @@ func TestHealthRoutesNeedNoToken(t *testing.T) {
 	assert.Equal(t, 0, f.jwks.Fetches(), "health routes never touch the JWKS")
 }
 
-func TestMeReturnsVerifiedClaims(t *testing.T) {
+func TestMeReturnsStoredUser(t *testing.T) {
 	f := newAuthApp(t)
 
 	resp, body := doAuth(t, f.app, "/api/v1/me", "Bearer "+f.token(t))
@@ -95,15 +98,13 @@ func TestMeReturnsVerifiedClaims(t *testing.T) {
 	assert.Contains(t, resp.Header.Get(fiber.HeaderContentType), fiber.MIMEApplicationJSON)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal([]byte(body), &got))
+	assert.Equal(t, fakeUserID.String(), got["id"])
 	assert.Equal(t, authtest.Subject, got["sub"])
-	assert.Equal(t, authtest.Issuer, got["iss"])
-	assert.ElementsMatch(t, []any{authtest.Audience, "account"}, got["aud"])
-	assert.Equal(t, "heimdall-web", got["azp"])
-	assert.Equal(t, "alice", got["preferred_username"])
+	assert.Equal(t, "alice", got["username"])
 	assert.Equal(t, "alice-secret-mail@example.test", got["email"])
-	assert.ElementsMatch(t, []any{"admin", "developer"}, got["roles"])
-	assert.Contains(t, got, "exp")
-	assert.Contains(t, got, "iat")
+	assert.Contains(t, got, "created_at")
+	assert.Contains(t, got, "updated_at")
+	assert.Len(t, got, 6, "token claims are not echoed back")
 }
 
 func TestBearerSchemeIsCaseInsensitive(t *testing.T) {
@@ -215,6 +216,7 @@ func TestClaimsFrom(t *testing.T) {
 	app := api.New(api.Options{
 		Logger:   obs.NewLogger(io.Discard, slog.LevelError),
 		Verifier: stubVerifier{claims: auth.Claims{Subject: "sub-1"}},
+		Store:    &fakeStore{},
 	})
 	app.Get("/open", func(c fiber.Ctx) error {
 		_, ok := api.ClaimsFrom(c)

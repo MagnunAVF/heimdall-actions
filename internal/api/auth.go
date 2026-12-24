@@ -82,12 +82,3 @@ func bearerToken(header string) (string, bool) {
 	}
 	return fields[1], true
 }
-
-// me returns the verified claims. ENG-14 replaces this with the stored user.
-func me(c fiber.Ctx) error {
-	claims, ok := ClaimsFrom(c)
-	if !ok {
-		return fiber.ErrUnauthorized
-	}
-	return c.JSON(claims)
-}

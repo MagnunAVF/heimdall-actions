@@ -16,8 +16,10 @@ import (
 
 	"github.com/MagnunAVF/heimdall-actions/internal/api"
 	"github.com/MagnunAVF/heimdall-actions/internal/api/auth"
+	"github.com/MagnunAVF/heimdall-actions/internal/cache"
 	"github.com/MagnunAVF/heimdall-actions/internal/platform/config"
 	"github.com/MagnunAVF/heimdall-actions/internal/platform/obs"
+	"github.com/MagnunAVF/heimdall-actions/internal/store"
 )
 
 // Config is the API's configuration.
@@ -29,6 +31,9 @@ type Config struct {
 	OIDCAudience    string        // HEIMDALL_OIDC_AUDIENCE: required in `aud`
 	OIDCJWKSURL     string        // HEIMDALL_OIDC_JWKS_URL: empty derives it from the issuer
 	OIDCClockSkew   time.Duration // HEIMDALL_OIDC_CLOCK_SKEW
+	DatabaseURL     string        // HEIMDALL_DATABASE_URL: postgres:// DSN
+	RedisURL        string        // HEIMDALL_REDIS_URL: redis:// URL
+	Migrate         bool          // -migrate: apply migrations before serving
 }
 
 const (
@@ -36,6 +41,10 @@ const (
 	defaultShutdownTimeout = 5 * time.Second
 	defaultOIDCIssuer      = "http://localhost:8080/realms/heimdall"
 	defaultOIDCAudience    = "heimdall-api"
+
+	// The dev-only credentials of infra/local/docker-compose.yml.
+	defaultDatabaseURL = "postgres://heimdall:heimdall@localhost:5432/heimdall?sslmode=disable" //nolint:gosec // see above
+	defaultRedisURL    = "redis://:heimdall@localhost:6379/0"                                   //nolint:gosec // see above
 )
 
 func main() {
@@ -68,6 +77,25 @@ func run(ctx context.Context, args []string, lookup config.LookupFunc, stderr io
 		return fmt.Errorf("building token verifier: %w", err)
 	}
 
+	// Neither client connects here: /readyz reports a dependency that is down.
+	pool, err := store.OpenPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("opening HEIMDALL_DATABASE_URL: %w", err)
+	}
+	defer pool.Close()
+	rdb, err := cache.NewClient(cfg.RedisURL)
+	if err != nil {
+		return fmt.Errorf("opening HEIMDALL_REDIS_URL: %w", err)
+	}
+	defer func() { _ = rdb.Close() }()
+
+	if cfg.Migrate {
+		if err := store.Migrate(ctx, cfg.DatabaseURL); err != nil {
+			return fmt.Errorf("migrating the database: %w", err)
+		}
+		log.InfoContext(ctx, "migrations applied")
+	}
+
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", cfg.Addr)
 	if err != nil {
@@ -75,7 +103,18 @@ func run(ctx context.Context, args []string, lookup config.LookupFunc, stderr io
 	}
 	log.InfoContext(ctx, "listening", "addr", ln.Addr().String())
 
-	app := api.New(api.Options{Logger: log, Verifier: verifier})
+	st := store.New(pool)
+	app := api.New(api.Options{
+		Logger:   log,
+		Verifier: verifier,
+		Store:    st,
+		Images:   cache.NewAllowedImages(rdb, st, log, cache.DefaultAllowedImagesTTL),
+		Roles:    cache.NewProjectRoles(rdb, st, log, cache.DefaultProjectRoleTTL),
+		Readiness: []api.ReadinessCheck{
+			{Name: "postgres", Check: pool.Ping},
+			{Name: "redis", Check: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
+		},
+	})
 	if err := api.Serve(ctx, app, ln, cfg.ShutdownTimeout); err != nil {
 		return fmt.Errorf("running api: %w", err)
 	}
@@ -88,6 +127,7 @@ func loadConfig(args []string, lookup config.LookupFunc, stderr io.Writer) (Conf
 	fs := flag.NewFlagSet("api", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	addr := fs.String("addr", "", "listen address (overrides HEIMDALL_API_ADDR; default "+defaultAddr+")")
+	migrate := fs.Bool("migrate", false, "apply pending database migrations before serving")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, fmt.Errorf("parsing flags: %w", err)
 	}
@@ -99,6 +139,9 @@ func loadConfig(args []string, lookup config.LookupFunc, stderr io.Writer) (Conf
 		ShutdownTimeout: e.Duration("HEIMDALL_SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
 		OIDCAudience:    e.String("HEIMDALL_OIDC_AUDIENCE", defaultOIDCAudience),
 		OIDCClockSkew:   e.Duration("HEIMDALL_OIDC_CLOCK_SKEW", auth.DefaultClockSkew),
+		DatabaseURL:     e.String("HEIMDALL_DATABASE_URL", defaultDatabaseURL),
+		RedisURL:        e.String("HEIMDALL_REDIS_URL", defaultRedisURL),
+		Migrate:         *migrate,
 	}
 	if u := e.URL("HEIMDALL_OIDC_ISSUER", defaultOIDCIssuer); u != nil {
 		cfg.OIDCIssuer = u.String()

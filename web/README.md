@@ -27,8 +27,8 @@ See `.env.example`.
   `RequireAuth` (redirects to Keycloak and back). Tokens stay in memory.
 - `src/api/client.ts`: `apiRequest<T>()`, the one `fetch` wrapper. Non-2xx responses throw
   `ApiError` (status and body). Once logged in, every call carries `Authorization: Bearer`.
-- `src/api/me.ts`: `getMe()` for `GET /api/v1/me`, normalized to `sub`, `username`, `email`
-  (accepts the token-claims shape the API returns until ENG-14).
+- `src/api/me.ts`: `getMe()` for `GET /api/v1/me`, the stored user, normalized to
+  `sub`, `username`, `email`.
 - `src/hooks/useApi.ts`: `useApi(fetcher)` returns `loading | success | error` plus `reload()`.
   Pass a stable fetcher (module-level or `useCallback`).
 
