@@ -27,6 +27,8 @@ type Options struct {
 	// Verifier checks bearer tokens on every /api/v1 route. nil fails closed: every /api/v1
 	// request gets 401.
 	Verifier TokenVerifier
+	// Readiness lists what /readyz checks. With none, it always answers 200.
+	Readiness []ReadinessCheck
 }
 
 // New builds the API app: request id, request logging, panic recovery, a JSON error handler
@@ -47,7 +49,7 @@ func New(opts Options) *fiber.App {
 	app.Use(recoverer(log))
 
 	app.Get("/healthz", healthz)
-	app.Get("/readyz", readyz)
+	app.Get("/readyz", readyz(opts.Readiness, readinessTimeout, log))
 
 	v1 := app.Group("/api/v1", requireAuth(opts.Verifier, log))
 	v1.Get("/me", me)
@@ -57,11 +59,6 @@ func New(opts Options) *fiber.App {
 
 func healthz(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"status": "ok"})
-}
-
-// readyz is a stub until the API has dependencies to check (ENG-14).
-func readyz(c fiber.Ctx) error {
-	return c.JSON(fiber.Map{"status": "ready"})
 }
 
 // errorHandler writes every error as {"error": "..."}. Client errors keep Fiber's message;
