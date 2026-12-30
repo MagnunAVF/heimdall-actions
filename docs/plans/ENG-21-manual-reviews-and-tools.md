@@ -27,10 +27,14 @@ floating tool versions next to a token with write access.
 | | Two runs | Different random markers |
 | | Text before the heading | Removed |
 | | Report without a heading | Kept in full |
-| `actions-pinned_test.sh` (new rows) | `stable`, `latest` or `lts/*` as a tool version | Caught; none in the real workflows |
+| `actions-pinned_test.sh` (new rows) | A Go or Node.js version that is not exact, such as `stable`, `lts/*`, `26` or `1.x` | Caught; none in the real workflows |
+| | A workflow names a version file that does not exist | Caught |
 | | `web/.node-version` | An exact version that meets the minimum in `package.json` |
 
 Final check on GitHub after pushing: a small manual review from the branch, read with `gh`.
+
+Result (2026-12-30): run 52698234246 reviewed two files, and `gh run view --log` shows its whole report.
+No job of that run or of PR #44 warns about Node.js 20 any more.
 
 ## Tasks (one commit each)
 
@@ -38,6 +42,7 @@ Final check on GitHub after pushing: a small manual review from the branch, read
 2. Reports in the log.
 3. Action and tool versions.
 4. M1 record.
+5. Stricter version check after the QA review of PR #44.
 
 ## Approved decisions
 
