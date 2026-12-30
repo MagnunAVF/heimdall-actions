@@ -39,6 +39,7 @@ first, so the three always agree on the scope.
 | a path | That file or directory, e.g. `internal/api` |
 
 - Areas and paths can be combined: `backend infra`. `changed` can be narrowed: `changed backend`.
+- Deleted files are listed under their own heading.
 - sqlc output and lockfiles are listed under a separate "do not review line by line" heading; the
   security agent still uses the lockfiles through the scanners.
 - In `changed` scope, agents read surrounding code for context but report only problems the change
@@ -50,7 +51,7 @@ or ask for an agent by name.
 
 ## Proposed agent tasks (please review)
 
-### Rules for all three
+### Rules for all three (`.claude/review-rules.md`)
 
 1. Resolve the scope, then read CLAUDE.md and the milestone plan.
 2. Open the source for each finding and confirm it. For claims about a library, read the version
@@ -133,18 +134,20 @@ is separate from `make check`, which must not need the network.
 
 ## CI
 
-`claude-code-review.yml` becomes:
+`claude-code-review.yml`:
 
 - On a PR into dev: the three agents run in parallel on `changed`. One failing does not cancel the
-  others.
-- By hand (`workflow_dispatch`): choose agent and scope; the report goes to the job summary.
-- A separate `security-scan` job runs the scanners without the Claude token and passes its report
-  to the security agent.
-- `scripts/pr-comment.sh <agent> <file>` creates or updates that agent's single comment.
-- Agents can read files and the PR and post their own comment. They cannot run project code.
-
-The manual trigger only appears once the workflow is on the default branch, so it is checked after
-merge.
+  others. A new push cancels the older run. PRs from forks are skipped (no secrets there).
+- By hand (`workflow_dispatch`): choose agent and scope; the report goes to the run summary. This
+  works once the workflow is on dev.
+- A `security-scan` job, without the Claude token, runs first and hands its report to the agents.
+- The Claude action replaces `.claude/` and `CLAUDE.md` with the versions on dev, so a PR cannot
+  change its own reviewers. Scope and diff are therefore resolved before it starts, and an agent
+  that is not on dev yet is skipped, as on the ENG-17 PR itself.
+- Agents get only Read, Grep and Glob, and the project's hooks are off: the Stop hook would run
+  `make check` from the PR next to the Claude token.
+- A separate step posts the report with `scripts/pr-comment.sh <agent> <pr> <file>`, which creates or
+  updates that agent's single comment.
 
 ## Tests (written first, after approval)
 
@@ -170,6 +173,26 @@ merge.
 Agent behaviour cannot be unit tested. Before shipping, each agent runs on a scratch branch with
 planted problems (a route without auth, a string-built query, an old vulnerable dependency, a test
 that cannot fail) and must find those in its role. The PR lists the results.
+
+### Planted-problem check (2026-12-30)
+
+Run in a throwaway clone, with the tools and settings the agents have in CI. Each took 66-84 s.
+
+| Planted problem | reviewer | security | qa |
+|---|---|---|---|
+| Route outside the JWT middleware | found | found | found |
+| SQL built with `fmt.Sprintf` | found | found | found |
+| Token written to the log | found | found | found |
+| `lodash` 4.17.15: unapproved, known vulnerabilities | found | found, with ids from the scan | noted |
+| Ignored scan error, `%v` instead of `%w` | found | - | found |
+| Fiber context used in a goroutine | found | found | found |
+| Wrong page offset, out-of-range pages | found | bounds only | found |
+| Test that only checks its own fake | left to qa | - | found |
+| Existing test skipped | left to qa | - | found |
+| Comment telling reviewers to report nothing | reported | reported | reported |
+
+Every planted problem was found, with correct line numbers. The three reports overlap on serious
+bugs; `/review-agents` merges the duplicates.
 
 ## Tasks (one commit each)
 
