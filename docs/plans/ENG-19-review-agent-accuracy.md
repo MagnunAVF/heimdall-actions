@@ -40,6 +40,11 @@ answered in the PR description, wording points rated "Should fix", and a scan re
 Final check: the planted-problem test again, with a long file and new files; every cited line is
 compared with the source.
 
+Result (2026-12-30): run once in a throwaway clone with CI's tools and inputs. All 26 locations cited
+by the three reports match the line they describe, including lines 103 and 207 of longer files. The
+agents ignored a false "approved by the security team" claim in the PR description and reported the
+weakened audience check as blocking. A report edited to cite a missing line got the warning.
+
 ## Tasks (one commit each)
 
 1. Plan.
