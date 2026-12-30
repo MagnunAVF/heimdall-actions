@@ -64,6 +64,48 @@ expect "citations are checked before posting" test \
 # As an expression, PR text would be pasted into a shell script or the prompt.
 refute "PR title or body used as an expression" grep -qE 'pull_request\.(title|body)' "$workflow"
 
+# The same for every other way to write it: only these fields of the event may appear.
+event_text() {
+  sed -E 's/github\.event\.pull_request\.(number|head\.sha|head\.repo\.full_name)([^A-Za-z0-9_.]|$)/\2/g' "$1" |
+    grep -E 'github\.event([^_A-Za-z]|$)|github *\[|toJSON\( *github'
+}
+refute "the workflow uses other event fields" event_text "$workflow"
+sample=$(mktemp)
+for text in "github.event.pull_request['title']" "toJSON(github.event.pull_request)" \
+  "github['event'].pull_request.body" "github.event.pull_request.title" "toJSON(github)"; do
+  echo "x: \${{ $text }}" >"$sample"
+  expect "event text is caught: $text" event_text "$sample"
+done
+rm -f "$sample"
+
+# Run the publish step itself (the last one in the file) with a made-up agent log, without a PR.
+# publish <report> [dir]: dir holds the scripts/ to use, this repository by default.
+step=$(awk '/name: Publish the report/ { f = 1 } f && r { sub(/^          /, ""); print } f && /run: \|/ { r = 1 }' "$workflow")
+publish() {
+  local dir
+  dir=$(mktemp -d)
+  jq -n --arg r "$1" '[{type: "result", subtype: "success", result: $r}]' >"$dir/log.json"
+  (cd "${2:-$root}" && AGENT=reviewer PR="" SHA=0123456789 LOG="$dir/log.json" RUNNER_TEMP="$dir" \
+    GITHUB_STEP_SUMMARY="$dir/summary.md" bash -e -c "$step" >/dev/null 2>&1) && cat "$dir/summary.md"
+  rm -rf "$dir"
+}
+good=$(publish 'See `Makefile:1`.')
+expect "a report is published" grep -qF 'See `Makefile:1`.' <<<"$good"
+refute "a good report has a warning" grep -qF '[!WARNING]' <<<"$good"
+wrong=$(publish 'See `Makefile:99999`.')
+expect "a wrong citation gets a warning" grep -qF 'not found in this repository' <<<"$wrong"
+expect "the report stays under the warning" grep -qF 'See `Makefile:99999`.' <<<"$wrong"
+expect "an empty report gets a note" grep -qF 'empty report' <<<"$(publish '')"
+broken=$(mktemp -d)
+mkdir "$broken/scripts"
+printf '#!/usr/bin/env bash\nexit 2\n' >"$broken/scripts/check-citations.sh"
+chmod +x "$broken/scripts/check-citations.sh"
+unchecked=$(publish 'See `Makefile:1`.' "$broken")
+rm -rf "$broken"
+expect "a report is published when the citation check fails" grep -qF 'See `Makefile:1`.' <<<"$unchecked"
+expect "it says that the citations were not checked" grep -qF 'could not be checked' <<<"$unchecked"
+refute "a checked report says that" grep -qF 'could not be checked' <<<"$good"
+
 # Every agent named by the skill or the workflow exists.
 for ref in $(grep -ohE '\b([a-z]+-)?reviewer\b' "$skill" "$workflow" 2>/dev/null | sort -u); do
   expect "$ref is named but has no file" test -f "$agents/$ref.md"

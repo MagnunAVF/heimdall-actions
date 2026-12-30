@@ -152,20 +152,24 @@ jobs:
           jq -er '[.[] | select(.type == "result" and .subtype == "success")] | last | .result' "$LOG" >"$report" || {
             echo "::error::$AGENT finished without a report"; exit 1
           }
+          grep -q '[^[:space:]]' "$report" || echo "The agent finished with an empty report." >"$report"
           code=0
           wrong=$(scripts/check-citations.sh "$report") || code=$?
           case "$code" in
             0) ;;
             1)
               {
-                printf '> [!WARNING]\n> These locations do not exist, so check the findings that cite them:\n>\n'
+                printf '> [!WARNING]\n> These locations were not found in this repository, so check the findings that cite them:\n>\n'
                 sed 's/^/> /' <<<"$wrong"
                 printf '\n'
                 cat "$report"
               } >"$report.checked"
               mv "$report.checked" "$report"
               ;;
-            *) exit "$code" ;;
+            *)
+              echo "::warning::the citations could not be checked"
+              printf '\n> [!WARNING]\n> The citations in this report could not be checked.\n' >>"$report"
+              ;;
           esac
           printf '\n\n<sub>%s on commit %s</sub>\n' "$AGENT" "${SHA:0:7}" >>"$report"
           cat "$report" >>"$GITHUB_STEP_SUMMARY"
