@@ -35,6 +35,8 @@ No change to public functions, settings or dependencies.
 | | First request cancelled during the fetch | The next request succeeds |
 | | A waiting request is cancelled | It returns promptly; the others succeed |
 | | Fetch fails while others wait on a cold start | All get "unavailable"; one attempt |
+| | Fetch fails while requests with an unknown key wait and other keys are cached | All get 401; one attempt; the cached keys are kept |
+| | Keycloak never answers | Everyone is answered after 5 s (simulated clock) |
 | `cache_test.go` | `null` stored in Redis | Logged; the source answers; entry replaced |
 | | The source returns a nil value | Returned, not saved |
 | `typed_test.go` | `null` for the image list and for a project role | List never nil; role from the store |
@@ -45,8 +47,12 @@ No change to public functions, settings or dependencies.
 2. This plan.
 3. Login keys.
 4. Cache.
+5. Stronger tests after the QA review of PR #43.
 
 ## Approved decisions
 
 - The request that starts the 10-minute refresh still waits for it, up to 5 s if Keycloak hangs.
-  Avoiding that needs a background goroutine, which ENG-8 ruled out.
+  Avoiding that needs a background goroutine, which ENG-8 ruled out. For the same reason, a
+  cancelled request that started a fetch waits until the fetch ends.
+- A request cancelled while it waits for a fetch gets 503, not 401, even when other keys are cached:
+  its key was never fully checked.

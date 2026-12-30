@@ -68,7 +68,7 @@ type JWKS struct {
 func NewJWKS(t testing.TB, keys ...Key) *JWKS {
 	t.Helper()
 	j := &JWKS{keys: keys}
-	j.srv = httptest.NewServer(http.HandlerFunc(j.serve))
+	j.srv = httptest.NewServer(j)
 	t.Cleanup(j.srv.Close)
 	return j
 }
@@ -89,7 +89,8 @@ func (j *JWKS) SetKeys(keys ...Key) {
 // SetDown makes the server answer 503 (true) or serve the keys again (false).
 func (j *JWKS) SetDown(down bool) { j.down.Store(down) }
 
-func (j *JWKS) serve(w http.ResponseWriter, _ *http.Request) {
+// ServeHTTP answers like the server, for tests that must not use the network.
+func (j *JWKS) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	j.fetches.Add(1)
 	if j.down.Load() {
 		http.Error(w, "down", http.StatusServiceUnavailable)
