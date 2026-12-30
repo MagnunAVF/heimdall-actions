@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks that every action in .github/workflows is pinned to a full commit SHA with the version in
 # a comment ("uses: owner/repo@<40 hex> # vX.Y.Z"). Local actions (./path) need no pin. The
-# detector is first checked against fixtures, then run on the real workflows.
+# detector is first checked against fixtures, then run on the real workflows. Tool versions (Go,
+# Node.js) must not float either.
 # Run: bash scripts/actions-pinned_test.sh
 set -u
 
@@ -47,6 +48,39 @@ if ls "$workflows"/*.yml >/dev/null 2>&1; then pass=$((pass + 1)); else
 fi
 if bad=$(unpinned "$workflows"); [ -z "$bad" ]; then pass=$((pass + 1)); else
   fail=$((fail + 1)); printf 'FAIL unpinned actions:\n%s\n' "$bad"
+fi
+
+# floating <dir>: prints every tool version that changes by itself.
+floating() {
+  grep -HnE "[a-z]+-version:[[:space:]]*['\"]?(stable|oldstable|latest|current|node|lts[^[:space:]]*)['\"]?([[:space:]},]|\$)" \
+    "$1"/*.yml "$1"/*.yaml 2>/dev/null
+}
+# version <name> <want: fixed|floating> <line>
+version() {
+  local name=$1 want=$2 line=$3 got=fixed
+  mkdir -p "$tmp/$name"
+  printf '%s\n' "$line" >"$tmp/$name/w.yml"
+  [ -n "$(floating "$tmp/$name")" ] && got=floating
+  if [ "$got" = "$want" ]; then pass=$((pass + 1)); else
+    fail=$((fail + 1)); echo "FAIL version $name: got $got want $want ($line)"
+  fi
+}
+version go-stable     floating '        with: { go-version: stable }'
+version node-lts      floating '          node-version: lts/*'
+version node-codename floating "          node-version: 'lts/krypton'"
+version node-latest   floating '        with: { node-version: "latest" }'
+version exact         fixed    '          node-version: 26.15.1'
+version from-file     fixed    '          go-version-file: go.mod'
+if bad=$(floating "$workflows"); [ -z "$bad" ]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); printf 'FAIL floating tool versions:\n%s\n' "$bad"
+fi
+
+# web/.node-version is exact and meets the minimum in web/package.json.
+node=$(cat "$here/../web/.node-version" 2>/dev/null)
+minimum=$(jq -r '.engines.node | ltrimstr(">=")' "$here/../web/package.json")
+if [[ "$node" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+  [ "$(printf '%s\n' "$minimum" "$node" | sort -V | head -1)" = "$minimum" ]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL web/.node-version is \"$node\", want an exact version of at least $minimum"
 fi
 
 echo "actions-pinned: $pass passed, $fail failed"
