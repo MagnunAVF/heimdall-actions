@@ -92,7 +92,7 @@ Complete the user interface, allowing developers to manage projects, trigger bui
 
 Create the deployment configurations for the cluster and implement monitoring tools to track the health of the Heimdall Actions ecosystem.
 
-- **Issue 6.1: Local Cluster & Service Manifests:** Define the `kind` configuration for spinning up the local cluster, and create Kubernetes manifests (or Helm charts) to deploy dependencies like Postgres, Redis, RabbitMQ, and ClickHouse.
+- **Issue 6.1: Local Cluster & Service Manifests:** Define the `kind` configuration for spinning up the local cluster, and create Kubernetes manifests (or Helm charts) to deploy dependencies like Postgres, Redis, RabbitMQ, and ClickHouse. Before the first deployment outside local development, the API and the worker must refuse to start without their own database, Redis and Keycloak settings, instead of falling back to the local defaults, and must require TLS to the database.
 
 - **Issue 6.2: Prometheus Instrumentation:** Deploy Prometheus into the cluster. Instrument both the Go API and Go Worker with Prometheus clients to expose metrics like queue depth, API latency, cache hit ratios, and job execution times.
 

@@ -3,9 +3,13 @@ package auth_test
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -302,4 +306,275 @@ func TestDefaultJWKSURL(t *testing.T) {
 		"http://keycloak.test/realms/heimdall/protocol/openid-connect/certs",
 		auth.DefaultJWKSURL("http://keycloak.test/realms/heimdall/"),
 	)
+}
+
+// gate is an HTTP transport that can hold key fetches until the test releases them. It asks the
+// JWKS directly, without the network, so it works inside a synctest bubble.
+type gate struct {
+	jwks    *authtest.JWKS
+	mu      sync.Mutex
+	release chan struct{} // nil: requests pass
+	entered chan struct{} // one value per held request
+}
+
+func (g *gate) RoundTrip(r *http.Request) (*http.Response, error) {
+	g.mu.Lock()
+	release := g.release
+	g.mu.Unlock()
+	if release != nil {
+		g.entered <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	}
+	rec := httptest.NewRecorder()
+	g.jwks.ServeHTTP(rec, r)
+	return rec.Result(), nil
+}
+
+// hold makes the next fetches wait until the returned function is called.
+func (g *gate) hold(t *testing.T) (release func()) {
+	t.Helper()
+	ch := make(chan struct{})
+	g.mu.Lock()
+	g.release = ch
+	g.mu.Unlock()
+	release = sync.OnceFunc(func() {
+		g.mu.Lock()
+		g.release = nil
+		g.mu.Unlock()
+		close(ch)
+	})
+	t.Cleanup(release)
+	return release
+}
+
+func (g *gate) waitForFetch(t *testing.T) {
+	t.Helper()
+	select {
+	case <-g.entered:
+	case <-time.After(2 * time.Second):
+		require.Fail(t, "no key fetch started")
+	}
+}
+
+// gated runs test in a synctest bubble: time is simulated, and synctest.Wait returns when every
+// request is waiting.
+func gated(t *testing.T, test func(t *testing.T, f *fixture, g *gate)) {
+	t.Helper()
+	f := newFixture(t) // outside the bubble, because its server uses the network
+	synctest.Test(t, func(t *testing.T) {
+		g := &gate{jwks: f.jwks, entered: make(chan struct{}, 100)}
+		v, err := auth.NewVerifier(auth.Config{
+			Issuer:     authtest.Issuer,
+			Audience:   authtest.Audience,
+			JWKSURL:    f.jwks.URL(),
+			HTTPClient: &http.Client{Transport: g}, // no timeout of its own
+			Now:        f.clock.Now,
+		})
+		require.NoError(t, err)
+		f.v = v
+		test(t, f, g)
+	})
+}
+
+// start verifies raw in the background; the channel gets the result.
+func (f *fixture) start(ctx context.Context, raw string) <-chan error {
+	errc := make(chan error, 1)
+	go func() {
+		_, err := f.v.Verify(ctx, raw)
+		errc <- err
+	}()
+	return errc
+}
+
+// result waits for a started verification, for less time than a held fetch may take.
+func result(t *testing.T, errc <-chan error, msg string) error {
+	t.Helper()
+	select {
+	case err := <-errc:
+		return err
+	case <-time.After(2 * time.Second):
+		require.Fail(t, "still waiting: "+msg)
+		return nil
+	}
+}
+
+func TestVerifyCachedKeyDoesNotWaitForAFetch(t *testing.T) {
+	tests := []struct {
+		name    string
+		advance time.Duration
+		starter func(t *testing.T, f *fixture) string // the token whose request starts the fetch
+		want    error                                 // that request's own result
+	}{
+		{"unknown kid", 16 * time.Second, func(t *testing.T, f *fixture) string {
+			return authtest.Sign(t, authtest.NewKey(t, "unknown"), f.claims())
+		}, errs.ErrUnauthorized},
+		{"periodic refresh", 11 * time.Minute, func(t *testing.T, f *fixture) string {
+			return authtest.Sign(t, f.key, f.claims())
+		}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gated(t, func(t *testing.T, f *fixture, g *gate) {
+				_, err := f.verify(t, authtest.Sign(t, f.key, f.claims()))
+				require.NoError(t, err)
+				f.clock.Advance(tt.advance)
+				good, starter := authtest.Sign(t, f.key, f.claims()), tt.starter(t, f)
+
+				release := g.hold(t)
+				first := f.start(context.Background(), starter)
+				g.waitForFetch(t)
+
+				require.NoError(t, result(t, f.start(context.Background(), good), "a request with a cached key"))
+
+				release()
+				require.ErrorIs(t, result(t, first, "the request that started the fetch"), tt.want)
+				assert.Equal(t, 2, f.jwks.Fetches())
+			})
+		})
+	}
+}
+
+// startAll sends n requests with the same token while fetches are held, and returns once the
+// first one is fetching and the others wait for it.
+func (f *fixture) startAll(t *testing.T, g *gate, n int, raw string) []<-chan error {
+	t.Helper()
+	started := []<-chan error{f.start(context.Background(), raw)}
+	g.waitForFetch(t)
+	for range n - 1 {
+		started = append(started, f.start(context.Background(), raw))
+	}
+	synctest.Wait()
+	assert.Empty(t, g.entered, "only one request may fetch")
+	return started
+}
+
+func TestVerifyNewKeyRequestsShareOneFetch(t *testing.T) {
+	gated(t, func(t *testing.T, f *fixture, g *gate) {
+		_, err := f.verify(t, authtest.Sign(t, f.key, f.claims()))
+		require.NoError(t, err)
+		f.clock.Advance(16 * time.Second)
+		rotated := authtest.NewKey(t, "k2")
+		f.jwks.SetKeys(f.key, rotated)
+
+		release := g.hold(t)
+		waiting := f.startAll(t, g, 6, authtest.Sign(t, rotated, f.claims()))
+		release()
+
+		for _, errc := range waiting {
+			require.NoError(t, result(t, errc, "a request with a new key"))
+		}
+		assert.Equal(t, 2, f.jwks.Fetches())
+	})
+}
+
+func TestVerifyCancelledRequestDoesNotAbortTheFetch(t *testing.T) {
+	gated(t, func(t *testing.T, f *fixture, g *gate) {
+		token := authtest.Sign(t, f.key, f.claims())
+
+		release := g.hold(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		first := f.start(ctx, token)
+		g.waitForFetch(t)
+		cancel()
+		synctest.Wait() // the cancellation has had its effect
+		release()
+		require.NoError(t, result(t, first, "the cancelled request"))
+
+		_, err := f.verify(t, token)
+		require.NoError(t, err, "the next request must not pay for the cancelled one")
+		assert.Equal(t, 1, f.jwks.Fetches())
+	})
+}
+
+func TestVerifyCancelledWaiterReturns(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("other keys cached: %t", cached), func(t *testing.T) {
+			gated(t, func(t *testing.T, f *fixture, g *gate) {
+				token, want := authtest.Sign(t, f.key, f.claims()), error(nil)
+				if cached {
+					_, err := f.verify(t, token)
+					require.NoError(t, err)
+					f.clock.Advance(16 * time.Second)
+					token, want = authtest.Sign(t, authtest.NewKey(t, "unknown"), f.claims()), errs.ErrUnauthorized
+				}
+
+				release := g.hold(t)
+				first := f.start(context.Background(), token)
+				g.waitForFetch(t)
+				ctx, cancel := context.WithCancel(context.Background())
+				waiter := f.start(ctx, token)
+				synctest.Wait()
+				cancel()
+
+				// Unavailable, not unauthorized: the key was never fully checked.
+				err := result(t, waiter, "the cancelled waiter")
+				require.ErrorIs(t, err, errs.ErrUnavailable)
+				require.ErrorIs(t, err, context.Canceled)
+
+				release()
+				require.ErrorIs(t, result(t, first, "the request that started the fetch"), want)
+			})
+		})
+	}
+}
+
+func TestVerifyFailedFetchAnswersEveryWaiter(t *testing.T) {
+	gated(t, func(t *testing.T, f *fixture, g *gate) {
+		f.jwks.SetDown(true)
+
+		release := g.hold(t)
+		waiting := f.startAll(t, g, 6, authtest.Sign(t, f.key, f.claims()))
+		release()
+
+		for _, errc := range waiting {
+			require.ErrorIs(t, result(t, errc, "a request on a cold start"), errs.ErrUnavailable)
+		}
+		assert.Equal(t, 1, f.jwks.Fetches())
+	})
+}
+
+func TestVerifyFailedFetchWithCachedKeys(t *testing.T) {
+	gated(t, func(t *testing.T, f *fixture, g *gate) {
+		good := authtest.Sign(t, f.key, f.claims())
+		_, err := f.verify(t, good)
+		require.NoError(t, err)
+		f.clock.Advance(16 * time.Second)
+		f.jwks.SetDown(true)
+
+		release := g.hold(t)
+		waiting := f.startAll(t, g, 6, authtest.Sign(t, authtest.NewKey(t, "unknown"), f.claims()))
+		release()
+
+		for _, errc := range waiting {
+			requireUnauthorized(t, result(t, errc, "a request with an unknown key"), "unknown kid")
+		}
+		assert.Equal(t, 2, f.jwks.Fetches())
+		_, err = f.verify(t, good)
+		require.NoError(t, err, "the cached keys are kept")
+	})
+}
+
+func TestVerifyFetchIsLimited(t *testing.T) {
+	gated(t, func(t *testing.T, f *fixture, g *gate) {
+		token := authtest.Sign(t, f.key, f.claims())
+		release := g.hold(t) // Keycloak never answers
+		begin := time.Now()
+		waiting := f.startAll(t, g, 6, token)
+
+		time.Sleep(5 * time.Second) // simulated
+		synctest.Wait()
+		for _, errc := range waiting {
+			require.ErrorIs(t, result(t, errc, "a request while Keycloak hangs"), errs.ErrUnavailable)
+		}
+		assert.Equal(t, 5*time.Second, time.Since(begin))
+
+		release()
+		f.clock.Advance(16 * time.Second)
+		_, err := f.verify(t, token)
+		require.NoError(t, err, "a later request fetches again")
+	})
 }

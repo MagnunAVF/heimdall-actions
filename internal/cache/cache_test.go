@@ -132,6 +132,32 @@ func TestCacheGet(t *testing.T) {
 		assert.JSONEq(t, `{"Name":"a","N":1}`, raw)
 	})
 
+	t.Run("stored null is a miss and is overwritten", func(t *testing.T) {
+		mr, rdb := newRedis(t)
+		log, logs := newLogger()
+		c, src := cache.New[item](rdb, log, "p", testTTL), &source{val: want}
+		require.NoError(t, mr.Set("p:k", " null\n"))
+		got, err := c.Get(t.Context(), "k", src.load)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+		assert.Equal(t, 1, src.calls)
+		assert.Contains(t, logs.String(), "level=ERROR")
+		raw, err := mr.Get("p:k")
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"Name":"a","N":1}`, raw)
+	})
+
+	t.Run("nil value is returned and not cached", func(t *testing.T) {
+		mr, rdb := newRedis(t)
+		log, logs := newLogger()
+		c := cache.New[[]item](rdb, log, "p", testTTL)
+		got, err := c.Get(t.Context(), "k", func(context.Context) ([]item, error) { return nil, nil })
+		require.NoError(t, err)
+		assert.Nil(t, got)
+		assert.False(t, mr.Exists("p:k"))
+		assert.Empty(t, logs.String())
+	})
+
 	t.Run("source error is returned and not cached", func(t *testing.T) {
 		mr, rdb := newRedis(t)
 		log, _ := newLogger()
