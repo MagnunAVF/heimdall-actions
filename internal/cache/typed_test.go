@@ -88,6 +88,17 @@ func TestAllowedImages(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "[]", raw)
 	})
+
+	t.Run("stored null is read again from the source", func(t *testing.T) {
+		mr, rdb := newRedis(t)
+		log, _ := newLogger()
+		src := &fakeImages{} // no images, so the answer must still not be nil
+		require.NoError(t, mr.Set("heimdall:v1:allowed-images", "null"))
+		got, err := cache.NewAllowedImages(rdb, src, log, testTTL).List(t.Context())
+		require.NoError(t, err)
+		assert.NotNil(t, got)
+		assert.Equal(t, 1, src.calls)
+	})
 }
 
 func TestProjectRoles(t *testing.T) {
@@ -119,6 +130,21 @@ func TestProjectRoles(t *testing.T) {
 		require.NoError(t, c.Invalidate(t.Context(), p1, alice))
 		readAll()
 		assert.Equal(t, 4, src.calls, "only the invalidated member is read again")
+	})
+
+	t.Run("stored null is not a role", func(t *testing.T) {
+		mr, rdb := newRedis(t)
+		log, _ := newLogger()
+		src := &fakeRoles{roles: map[member]store.ProjectRole{{p1, alice}: store.ProjectRoleOwner}}
+		c := cache.NewProjectRoles(rdb, src, log, testTTL)
+		for _, user := range []uuid.UUID{alice, bob} {
+			require.NoError(t, mr.Set("heimdall:v1:project-role:"+p1.String()+":"+user.String(), "null"))
+		}
+		got, err := c.Get(t.Context(), p1, alice)
+		require.NoError(t, err)
+		assert.Equal(t, store.ProjectRoleOwner, got)
+		_, err = c.Get(t.Context(), p1, bob)
+		require.ErrorIs(t, err, errs.ErrNotFound)
 	})
 
 	t.Run("not a member is not cached", func(t *testing.T) {

@@ -7,6 +7,7 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,10 @@ import (
 
 	"github.com/MagnunAVF/heimdall-actions/internal/platform/errs"
 )
+
+// errNull is a stored JSON null. It decodes without an error into a zero value, such as an empty
+// role, which must not pass for a cached answer.
+var errNull = errors.New("null value")
 
 // Cache stores values of type T as JSON under "<prefix>:<key>".
 type Cache[T any] struct {
@@ -34,7 +39,8 @@ func New[T any](rdb redis.Cmdable, log *slog.Logger, prefix string, ttl time.Dur
 }
 
 // Get returns the cached value for key. On a miss it calls load and saves the result. Errors
-// from load are returned as they are and never cached; Redis errors are only logged.
+// from load are returned as they are and never cached, and neither are nil values; Redis errors
+// are only logged.
 func (c *Cache[T]) Get(ctx context.Context, key string, load func(context.Context) (T, error)) (T, error) {
 	var zero T
 	if v, ok := c.read(ctx, key); ok {
@@ -70,7 +76,11 @@ func (c *Cache[T]) read(ctx context.Context, key string) (T, bool) {
 		c.logError(ctx, "cache read failed", key, err)
 		return zero, false
 	}
-	if err := json.Unmarshal(raw, &v); err != nil {
+	err = json.Unmarshal(raw, &v)
+	if err == nil && isNull(raw) {
+		err = errNull
+	}
+	if err != nil {
 		c.logError(ctx, "cache entry is corrupt", key, err)
 		return zero, false
 	}
@@ -83,10 +93,15 @@ func (c *Cache[T]) save(ctx context.Context, key string, v T) {
 		c.logError(ctx, "cache encode failed", key, err)
 		return
 	}
+	if isNull(raw) {
+		return
+	}
 	if err := c.rdb.Set(ctx, c.key(key), raw, c.ttl).Err(); err != nil {
 		c.logError(ctx, "cache save failed", key, err)
 	}
 }
+
+func isNull(raw []byte) bool { return bytes.Equal(bytes.TrimSpace(raw), []byte("null")) }
 
 // logError skips errors caused by the caller giving up: those say nothing about Redis.
 func (c *Cache[T]) logError(ctx context.Context, msg, key string, err error) {
