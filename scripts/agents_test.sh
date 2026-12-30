@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Checks the review agents in .claude/agents and everything that names them. How well an agent
+# reviews cannot be unit tested; this only keeps the files consistent.
+# Run: bash scripts/agents_test.sh
+set -u
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+agents="$root/.claude/agents"
+skill="$root/.claude/skills/review-agents/SKILL.md"
+workflow="$root/.github/workflows/claude-code-review.yml"
+
+pass=0 fail=0
+# expect <description> <command...>: passes when the command succeeds.
+expect() {
+  local what=$1
+  shift
+  if "$@" >/dev/null 2>&1; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $what"; fi
+}
+refute() {
+  local what=$1
+  shift
+  if "$@" >/dev/null 2>&1; then fail=$((fail + 1)); echo "FAIL $what"; else pass=$((pass + 1)); fi
+}
+# field <file> <key>: one frontmatter value.
+field() { awk -v k="$2:" 'NR > 1 && /^---$/ { exit } index($0, k) == 1 { sub(/^[^:]*: */, ""); print }' "$1"; }
+
+for name in reviewer security-reviewer qa-reviewer; do
+  expect "$name exists" test -f "$agents/$name.md"
+  expect "the skill names $name" grep -qw -- "$name" "$skill"
+done
+
+for file in "$agents"/*.md; do
+  name=$(basename "$file" .md)
+  expect "$name: starts with frontmatter" test "$(head -1 "$file")" = "---"
+  expect "$name: name matches the file" test "$(field "$file" name)" = "$name"
+  expect "$name: has a description" test -n "$(field "$file" description)"
+  # Without a tools line an agent gets every tool, including Edit and Write.
+  expect "$name: lists its tools" test -n "$(field "$file" tools)"
+  refute "$name: must not edit files" grep -qwE 'Edit|Write|NotebookEdit' <<<"$(field "$file" tools)"
+  expect "$name: follows the shared rules" grep -qF ".claude/review-rules.md" "$file"
+done
+
+expect "the shared rules resolve the scope" grep -qF "scripts/review-scope.sh" "$root/.claude/review-rules.md"
+
+# Every agent named by the skill or the workflow exists.
+for ref in $(grep -ohE '\b([a-z]+-)?reviewer\b' "$skill" "$workflow" 2>/dev/null | sort -u); do
+  expect "$ref is named but has no file" test -f "$agents/$ref.md"
+done
+
+echo "agents: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]
