@@ -50,6 +50,20 @@ expect "CI agents get read-only tools" grep -qF -- '--tools "Read,Grep,Glob"' "$
 expect "CI agents run without hooks" grep -qF '"disableAllHooks": true' "$workflow"
 expect "CI skips forks" grep -qF 'head.repo.full_name == github.repository' "$workflow"
 
+# Each agent is told about every input file, and the diff has real line numbers.
+prompt=$(sed -n '/prompt: |/,/claude_args:/p' "$workflow")
+for input in scope.txt diff.txt security-scan.md pr.md; do
+  expect "the prompt names $input" grep -qF ".review-input/$input" <<<"$prompt"
+  expect "the rules explain $input" grep -qF ".review-input/$input" "$root/.claude/review-rules.md"
+done
+expect "CI uses the numbered diff" grep -qF 'scripts/review-diff.sh' "$workflow"
+expect "the rules use the numbered diff" grep -qF 'scripts/review-diff.sh' "$root/.claude/review-rules.md"
+expect "citations are checked before posting" test \
+  "$(grep -n 'scripts/check-citations.sh' "$workflow" | head -1 | cut -d: -f1)" -lt \
+  "$(grep -n 'scripts/pr-comment.sh' "$workflow" | head -1 | cut -d: -f1)"
+# As an expression, PR text would be pasted into a shell script or the prompt.
+refute "PR title or body used as an expression" grep -qE 'pull_request\.(title|body)' "$workflow"
+
 # Every agent named by the skill or the workflow exists.
 for ref in $(grep -ohE '\b([a-z]+-)?reviewer\b' "$skill" "$workflow" 2>/dev/null | sort -u); do
   expect "$ref is named but has no file" test -f "$agents/$ref.md"

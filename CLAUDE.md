@@ -103,6 +103,9 @@ through PostgreSQL (via the API) and RabbitMQ.
   scope, run the "Claude PR review" workflow by hand. Their findings do not block merging. The
   `security-scan` job fails on known vulnerabilities in Go or npm; image findings only warn.
 - On a PR, CI uses the agent definitions from dev, so changes to them take effect after merging.
+- In CI the agents get the PR title and description, the scan report and a diff with real line numbers
+  (`scripts/review-diff.sh`). A report that cites a line that does not exist is posted with a warning
+  (`scripts/check-citations.sh`).
 
 ## Planning
 

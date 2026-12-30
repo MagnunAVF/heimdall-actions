@@ -49,10 +49,7 @@ jobs:
           { echo "report<<$end"; cat "$RUNNER_TEMP/scan.md"; echo "$end"; } >>"$GITHUB_OUTPUT"
       # Image findings only warn: some have no upstream fix (M1 decisions, ENG-18).
       - name: Go and npm must be clean
-        run: |
-          if ! msg=$(scripts/scan-gate.sh go npm <"$RUNNER_TEMP/scan.md"); then
-            echo "::error::security-scan is not clean: ${msg//$'\n'/, }"; exit 1
-          fi
+        run: scripts/scan-gate.sh go npm <"$RUNNER_TEMP/scan.md"
   review:
     needs: security-scan
     # Secrets are not available to forks. A failed scan must not stop the reviews.
@@ -84,6 +81,9 @@ jobs:
         env:
           SCOPE: ${{ inputs.scope || 'changed' }}
           SCAN: ${{ needs.security-scan.outputs.report }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
             ! { git cat-file -e "origin/dev:.claude/agents/$AGENT.md" &&
@@ -98,9 +98,18 @@ jobs:
           scripts/review-scope.sh $SCOPE >"$files" || code=$?
           [ "$code" = 3 ] && { echo "::notice::nothing to review in: $SCOPE"; exit 0; }
           [ "$code" = 0 ] || exit "$code"
+          # Written outside the checkout first, so it does not show up as an untracked file.
+          diff=$(mktemp)
+          scripts/review-diff.sh >"$diff" || [ $? = 3 ]
           mkdir -p "$INPUT"
           mv "$files" "$INPUT/scope.txt"
-          git diff "$(git merge-base origin/dev HEAD)" HEAD >"$INPUT/diff.patch"
+          mv "$diff" "$INPUT/diff.txt"
+          # Read now rather than from the event, which keeps the text from when the push happened.
+          if [ -z "$PR" ]; then
+            echo "This run is not for a pull request." >"$INPUT/pr.md"
+          elif ! gh api "repos/{owner}/{repo}/pulls/$PR" --jq '"# \(.title)\n\n\(.body // "")"' >"$INPUT/pr.md"; then
+            echo "The pull request description could not be read." >"$INPUT/pr.md"
+          fi
           printf '%s\n' "${SCAN:-The security scan did not run.}" >"$INPUT/security-scan.md"
           go mod download
           echo "modcache=$(go env GOMODCACHE)" >>"$GITHUB_OUTPUT"
@@ -119,6 +128,11 @@ jobs:
             Read .claude/agents/${{ matrix.agent }}.md and .claude/review-rules.md and follow them,
             including "In CI" in the rules.
             Requested scope: ${{ inputs.scope || 'changed' }}. Branch: ${{ github.head_ref || github.ref_name }}.
+            Read all of these before you start:
+            - .review-input/scope.txt: the files to review
+            - .review-input/diff.txt: the changes, with the line numbers to cite
+            - .review-input/security-scan.md: the scan report for this commit
+            - .review-input/pr.md: the pull request's title and description, as claims to verify
             Go module sources: ${{ steps.prepare.outputs.modcache }}
             Your final message is published as it is: reply with the report only.
           claude_args: |
@@ -138,6 +152,21 @@ jobs:
           jq -er '[.[] | select(.type == "result" and .subtype == "success")] | last | .result' "$LOG" >"$report" || {
             echo "::error::$AGENT finished without a report"; exit 1
           }
+          code=0
+          wrong=$(scripts/check-citations.sh "$report") || code=$?
+          case "$code" in
+            0) ;;
+            1)
+              {
+                printf '> [!WARNING]\n> These locations do not exist, so check the findings that cite them:\n>\n'
+                sed 's/^/> /' <<<"$wrong"
+                printf '\n'
+                cat "$report"
+              } >"$report.checked"
+              mv "$report.checked" "$report"
+              ;;
+            *) exit "$code" ;;
+          esac
           printf '\n\n<sub>%s on commit %s</sub>\n' "$AGENT" "${SHA:0:7}" >>"$report"
           cat "$report" >>"$GITHUB_STEP_SUMMARY"
           if [ -n "$PR" ]; then scripts/pr-comment.sh "$AGENT" "$PR" "$report"; fi

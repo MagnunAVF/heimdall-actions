@@ -37,5 +37,24 @@ if grep -q 'scripts/scan-gate.sh go npm' "$here/../.github/workflows/claude-code
   fail=$((fail + 1)); echo "FAIL the workflow does not gate on go and npm"
 fi
 
+# Both failing parts are printed, each as a CI error.
+both=$(report findings FAILED | bash "$here/scan-gate.sh" go npm 2>&1)
+want=$'::error::security-scan is not clean: go: findings\n::error::security-scan is not clean: npm: FAILED'
+if [ "$both" = "$want" ]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); printf 'FAIL both parts printed: got %q\n' "$both"
+fi
+
+# The workflow step is this one line, so nothing around it can swallow the exit code; it runs after
+# the scan, and nothing in the workflow continues on error.
+workflow="$here/../.github/workflows/claude-code-review.yml"
+scan_at=$(grep -n 'scripts/security-scan.sh' "$workflow" | head -1 | cut -d: -f1)
+gate_at=$(grep -nxF '        run: scripts/scan-gate.sh go npm <"$RUNNER_TEMP/scan.md"' "$workflow" | cut -d: -f1)
+if [ -n "$gate_at" ] && [ "$gate_at" -gt "${scan_at:-0}" ]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL the gate step is not the exact line, or runs before the scan"
+fi
+if ! grep -q 'continue-on-error' "$workflow"; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL the workflow uses continue-on-error"
+fi
+
 echo "scan-gate: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
