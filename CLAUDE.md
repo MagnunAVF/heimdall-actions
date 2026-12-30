@@ -21,6 +21,9 @@ keep this list in sync when they change.
 - Frontend (inside web/): `npm run dev`, `npm test`, `npm run lint`, `npm run typecheck`
 - Script and hook tests (until `make check` runs them): `bash scripts/<name>_test.sh`,
   `bash .claude/hooks/hooks_test.sh`
+- Known vulnerabilities, secrets, unsafe config: `make security-scan`, or some parts with
+  `scripts/security-scan.sh go npm repo images`. Needs the network and Docker; not in `make check`.
+- Review before /ship-issue: `/review-agents [all|reviewer|security|qa] [scope]`
 
 ## Architecture (planned; update when a package lands)
 
@@ -86,6 +89,19 @@ through PostgreSQL (via the API) and RabbitMQ.
 - Every PR targets dev. Only release PRs (dev → main) and hotfix/\* target main.
 - Don't use closing keywords ("Closes ..."); the close-issue workflow closes ENG-<n> on merge.
 - Never push to dev or main directly. Never force-push.
+
+## Review agents
+
+- `reviewer` (correctness, design, conventions), `security-reviewer` (abuse, CVEs) and
+  `qa-reviewer` (tests, possible bugs) live in `.claude/agents/` and share
+  `.claude/review-rules.md`. They report; they never edit.
+- Scopes: `changed` (default: branch and uncommitted changes against origin/dev), `full`, an area
+  (`backend`, `frontend`, `infra`, `ci`, `tooling`, `docs`) or a path. They combine:
+  `/review-agents security changed backend`. `scripts/review-scope.sh` defines them; update it when
+  a new top-level directory appears.
+- CI runs all three on every push to a PR into dev and keeps one comment per agent. For any other
+  scope, run the "Claude PR review" workflow by hand. Findings do not block merging.
+- On a PR, CI uses the agent definitions from dev, so changes to them take effect after merging.
 
 ## Planning
 

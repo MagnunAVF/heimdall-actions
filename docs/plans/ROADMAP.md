@@ -44,6 +44,8 @@ Establish the foundational services, database schemas, and secure access control
 
 - **Issue 1.5: Redis Caching Layer:** Integrate a Redis client into the Go Fiber API to cache frequently accessed data (like the image whitelist and user project permissions) to reduce load on the PostgreSQL database.
 
+- **Issue 1.7: Review Agents:** Improve the existing reviewer agent and add two specialists: a security agent (security risks and known vulnerabilities) and a QA agent (tests and possible bugs). Each runs on a pull request's changes (the default, used in CI), on the full repository, or on a specific part of the project. (1.6 is the M1 closing task, defined in the milestone plan.)
+
 ## Milestone 2: Job Dispatching & Message Queue
 
 Develop the API layer responsible for accepting workflow definitions, validating execution parameters, and routing them to the message broker.

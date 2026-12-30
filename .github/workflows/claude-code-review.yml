@@ -1,23 +1,136 @@
 name: Claude PR review
+# On a PR into dev: the three review agents check the changed content. By hand: any agent on any
+# scope, reported in the run summary. Findings never fail the run.
 on:
   pull_request:
     types: [opened, synchronize]
     branches: [dev]
+  workflow_dispatch:
+    inputs:
+      agent:
+        description: Agent to run
+        type: choice
+        options: [all, reviewer, security-reviewer, qa-reviewer]
+        default: all
+      scope:
+        description: "full, backend, frontend, infra, ci, tooling, docs, changed or paths"
+        type: string
+        default: full
+permissions:
+  contents: read
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
-  review:
+  # Has no Claude token. Its report is the security agent's only source of known vulnerabilities.
+  security-scan:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      report: ${{ steps.scan.outputs.report }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - id: scan
+        run: |
+          code=0
+          scripts/security-scan.sh >"$RUNNER_TEMP/scan.md" || code=$?
+          cat "$RUNNER_TEMP/scan.md" >>"$GITHUB_STEP_SUMMARY"
+          case "$code" in
+            0) ;;
+            1) echo "::warning::security-scan has findings; see the run summary" ;;
+            3) echo "::warning::security-scan is incomplete; see the run summary" ;;
+            *) exit "$code" ;;
+          esac
+          end="end-$(uuidgen)"
+          { echo "report<<$end"; cat "$RUNNER_TEMP/scan.md"; echo "$end"; } >>"$GITHUB_OUTPUT"
+  review:
+    needs: security-scan
+    # Secrets are not available to forks. A failed scan must not stop the reviews.
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
-      pull-requests: write
-      id-token: write
+      pull-requests: write # for the comment step; the agent itself has no tool that can write
+    strategy:
+      fail-fast: false
+      matrix:
+        agent: ${{ fromJSON(inputs.agent && inputs.agent != 'all' && format('["{0}"]', inputs.agent) || '["reviewer", "security-reviewer", "qa-reviewer"]') }}
+    env:
+      AGENT: ${{ matrix.agent }}
+      INPUT: ${{ github.workspace }}/.review-input
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 0 }
-      - uses: anthropics/claude-code-action@12732ed86c7c48cf319dc8c528fa0b24c81c3486 # v1.0.249
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      # The Claude action swaps .claude/ and CLAUDE.md for the versions on dev, so a PR cannot
+      # change its own reviewers. Scope and diff are therefore resolved before it runs.
+      - name: Prepare the review
+        id: prepare
+        env:
+          SCOPE: ${{ inputs.scope || 'changed' }}
+          SCAN: ${{ needs.security-scan.outputs.report }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            ! { git cat-file -e "origin/dev:.claude/agents/$AGENT.md" &&
+              git cat-file -e origin/dev:.claude/review-rules.md; } 2>/dev/null; then
+            echo "::notice::$AGENT is not on dev yet, so it cannot review this PR"
+            exit 0
+          fi
+          files=$(mktemp)
+          code=0
+          set -f # paths are words, not patterns
+          # shellcheck disable=SC2086
+          scripts/review-scope.sh $SCOPE >"$files" || code=$?
+          [ "$code" = 3 ] && { echo "::notice::nothing to review in: $SCOPE"; exit 0; }
+          [ "$code" = 0 ] || exit "$code"
+          mkdir -p "$INPUT"
+          mv "$files" "$INPUT/scope.txt"
+          git diff "$(git merge-base origin/dev HEAD)" HEAD >"$INPUT/diff.patch"
+          printf '%s\n' "${SCAN:-The security scan did not run.}" >"$INPUT/security-scan.md"
+          go mod download
+          echo "modcache=$(go env GOMODCACHE)" >>"$GITHUB_OUTPUT"
+          echo "ready=true" >>"$GITHUB_OUTPUT"
+      - name: Review
+        id: claude
+        if: steps.prepare.outputs.ready == 'true'
+        uses: anthropics/claude-code-action@12732ed86c7c48cf319dc8c528fa0b24c81c3486 # v1.0.249
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          # The project's hooks run make, which would run code from the PR next to the token.
+          settings: '{"disableAllHooks": true}'
           prompt: |
-            Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.
-            Follow CLAUDE.md and .claude/agents/reviewer.md. Refer to issues as ENG-<n>.
-            Post one summary comment with Blocking / Should fix / Nits using `gh pr comment`.
-          claude_args: '--allowedTools "Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*)"'
+            You are the `${{ matrix.agent }}` agent, running in CI on ${{ github.repository }}.
+            Read .claude/agents/${{ matrix.agent }}.md and .claude/review-rules.md and follow them,
+            including "In CI" in the rules.
+            Requested scope: ${{ inputs.scope || 'changed' }}. Branch: ${{ github.head_ref || github.ref_name }}.
+            Go module sources: ${{ steps.prepare.outputs.modcache }}
+            Your final message is published as it is: reply with the report only.
+          claude_args: |
+            --tools "Read,Grep,Glob"
+            --allowedTools "Read,Grep,Glob"
+            --add-dir "${{ steps.prepare.outputs.modcache }}"
+      - name: Publish the report
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          LOG: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          report="$RUNNER_TEMP/report.md"
+          jq -er '[.[] | select(.type == "result" and .subtype == "success")] | last | .result' "$LOG" >"$report" || {
+            echo "::error::$AGENT finished without a report"; exit 1
+          }
+          printf '\n\n<sub>%s on commit %s</sub>\n' "$AGENT" "${SHA:0:7}" >>"$report"
+          cat "$report" >>"$GITHUB_STEP_SUMMARY"
+          if [ -n "$PR" ]; then scripts/pr-comment.sh "$AGENT" "$PR" "$report"; fi
