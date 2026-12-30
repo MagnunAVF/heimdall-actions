@@ -2,8 +2,8 @@
 
 ## Current focus
 
-M1 (infrastructure core and authentication) is done. Next is M2; its plan, docs/milestones/M2.md,
-does not exist until /plan-milestone M2 creates it, so do not start M2 work before that.
+M1 (infrastructure core and authentication) closes with ENG-20 and ENG-21; its plan is
+docs/milestones/M1.md. Next is M2; its plan, docs/milestones/M2.md, does not exist until /plan-milestone M2 creates it, so do not start M2 work before that.
 Roadmap: docs/plans/ROADMAP.md. Milestone plans: docs/milestones/M<k>.md (created by
 /plan-milestone). Local stack: Docker Compose for single components, `kind` for the cluster.
 
