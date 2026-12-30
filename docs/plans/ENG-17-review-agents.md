@@ -129,7 +129,7 @@ is separate from `make check`, which must not need the network.
 |---|---|---|
 | `npm audit` | Vulnerable npm packages | No |
 | `govulncheck` | Vulnerable Go modules and stdlib, only where our code calls them | Yes |
-| `trivy` | Vulnerable images, misconfigured Compose and Kubernetes files, committed secrets | Yes |
+| `trivy` | Vulnerable images, misconfigured Dockerfiles and Kubernetes files, committed secrets (it has no Compose checks; S9 covers those) | Yes |
 
 ## CI
 

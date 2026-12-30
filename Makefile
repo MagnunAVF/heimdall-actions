@@ -11,7 +11,7 @@ COMPOSE       ?= docker compose -p heimdall -f infra/local/docker-compose.yml
 # The hooks test is listed by name so that losing it fails the check instead of skipping it.
 SCRIPT_TESTS := $(wildcard scripts/*_test.sh) .claude/hooks/hooks_test.sh
 
-.PHONY: check lint test test-integration generate generate-check web-check script-tests up down
+.PHONY: check lint test test-integration generate generate-check web-check script-tests security-scan up down
 
 ## check: everything CI runs. Needs no running services.
 check: lint test generate-check web-check script-tests
@@ -59,6 +59,11 @@ script-tests:
 	@failed=; \
 	for t in $(SCRIPT_TESTS); do bash "$$t" || failed="$$failed $$t"; done; \
 	if [ -n "$$failed" ]; then echo "failed:$$failed" >&2; exit 1; fi
+
+## security-scan: known vulnerabilities, secrets and unsafe config. Needs the network and Docker.
+## PARTS limits it, e.g. `make security-scan PARTS="go npm"`.
+security-scan:
+	GO="$(GO)" NPM="$(NPM)" scripts/security-scan.sh $(PARTS)
 
 up:
 ifeq ($(wildcard infra/local/docker-compose.yml),)
