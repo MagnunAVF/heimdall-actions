@@ -43,8 +43,9 @@ while IFS= read -r citation; do
   path=${path#./} path=${path#.claude-pr/}
   found=$(matches "$path")
   if [ -z "$found" ]; then
-    # A bare name is probably a library file.
+    # A bare name, or a path whose first folder is not in this repository, is a library file.
     [[ "$path" == */* ]] || continue
+    [[ "$path" == .* ]] || grep -q "^${path%%/*}/" <<<"$files" || continue
     echo "- \`$path:$numbers\`: no such file in this repository"
     code=1
     continue
