@@ -49,10 +49,7 @@ jobs:
           { echo "report<<$end"; cat "$RUNNER_TEMP/scan.md"; echo "$end"; } >>"$GITHUB_OUTPUT"
       # Image findings only warn: some have no upstream fix (M1 decisions, ENG-18).
       - name: Go and npm must be clean
-        run: |
-          if ! msg=$(scripts/scan-gate.sh go npm <"$RUNNER_TEMP/scan.md"); then
-            echo "::error::security-scan is not clean: ${msg//$'\n'/, }"; exit 1
-          fi
+        run: scripts/scan-gate.sh go npm <"$RUNNER_TEMP/scan.md"
   review:
     needs: security-scan
     # Secrets are not available to forks. A failed scan must not stop the reviews.
