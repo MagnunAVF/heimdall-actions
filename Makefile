@@ -1,5 +1,4 @@
-# Every target that CI, the hooks and CLAUDE.md rely on. Targets whose inputs do not exist yet
-# print "skip: <reason>" and succeed, so later issues never edit this file.
+# Every target that CI, the hooks and CLAUDE.md rely on. A missing input fails its target.
 # Tests: scripts/makefile_test.sh
 
 GO            ?= go
@@ -27,32 +26,20 @@ test-integration:
 	$(GO) test -race -tags integration -count=1 ./...
 
 generate:
-ifeq ($(wildcard sqlc.yaml),)
-	@echo "skip: generate (no sqlc.yaml yet)"
-else
 	$(SQLC) generate
-endif
 
 ## generate-check: fails when the committed sqlc output differs from a fresh generate.
 generate-check:
-ifeq ($(wildcard sqlc.yaml),)
-	@echo "skip: generate-check (no sqlc.yaml yet)"
-else
 	$(SQLC) generate
 	@if [ -n "$$(git status --porcelain -- internal/store/db)" ]; then \
 		echo "internal/store/db is out of date: run make generate and commit the result" >&2; \
 		git status --porcelain -- internal/store/db >&2; \
 		exit 1; \
 	fi
-endif
 
 ## web-check: lint, typecheck and tests for web/. Expects `npm ci` to have run.
 web-check:
-ifeq ($(wildcard web/package.json),)
-	@echo "skip: web-check (no web/package.json yet)"
-else
 	cd web && $(NPM) run lint && $(NPM) run typecheck && $(NPM) run test
-endif
 
 ## script-tests: every scripts/*_test.sh and the Claude Code hooks test.
 script-tests:
@@ -66,16 +53,8 @@ security-scan:
 	GO="$(GO)" NPM="$(NPM)" scripts/security-scan.sh $(PARTS)
 
 up:
-ifeq ($(wildcard infra/local/docker-compose.yml),)
-	@echo "skip: up (no infra/local/docker-compose.yml yet)"
-else
 	$(COMPOSE) up -d --wait
-endif
 
 ## down: stops the stack and deletes its volumes, so the next `make up` starts empty.
 down:
-ifeq ($(wildcard infra/local/docker-compose.yml),)
-	@echo "skip: down (no infra/local/docker-compose.yml yet)"
-else
 	$(COMPOSE) down -v
-endif

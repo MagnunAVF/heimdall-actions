@@ -19,16 +19,24 @@ if [ "$tool" = sqlc ] && [ -n "\${FAKE_DIRTY:-}" ]; then
   mkdir -p internal/store/db && echo "package db" >internal/store/db/new.go
 fi
 [ "\${FAKE_FAIL:-}" = "$tool" ] && exit 1
+# Like the real tools, fail when the input is missing.
+need=
+[ "$tool" = sqlc ] && need=sqlc.yaml
+[ "$tool" = compose ] && need=infra/local/docker-compose.yml
+if [ -n "\$need" ] && [ ! -f "\$need" ]; then echo "\$need: no such file" >&2; exit 1; fi
 exit 0
 EOF
   chmod +x "$bin/$tool"
 done
 
-# fresh: a new project with the Makefile, one passing script test and a passing hooks test.
+# fresh: a new project with the Makefile, its inputs, one passing script test and a passing hooks
+# test.
 proj="$tmp/proj"
 fresh() {
   rm -rf "$proj" "$logs"/*
-  mkdir -p "$proj/scripts" "$proj/.claude/hooks"
+  mkdir -p "$proj/scripts" "$proj/.claude/hooks" "$proj/web" "$proj/infra/local"
+  touch "$proj/sqlc.yaml" "$proj/infra/local/docker-compose.yml"
+  echo '{}' >"$proj/web/package.json"
   cp "$makefile" "$proj/Makefile"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$proj/scripts/ok_test.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$proj/.claude/hooks/hooks_test.sh"
@@ -59,13 +67,22 @@ check() {
   fi
 }
 
-# Missing inputs: skip with a message, call nothing.
+# Missing inputs fail. A skip here would hide a broken check.
 fresh
-check "generate without sqlc.yaml"       0 "skip:" sqlc    "" -- generate
-check "generate-check without sqlc.yaml" 0 "skip:" sqlc    "" -- generate-check
-check "web-check without web/"           0 "skip:" npm     "" -- web-check
-check "up without compose file"          0 "skip:" compose "" -- up
-check "down without compose file"        0 "skip:" compose "" -- down
+rm "$proj/sqlc.yaml"
+check "generate without sqlc.yaml"       fail "sqlc.yaml" sqlc    "generate" -- generate
+fresh
+rm "$proj/sqlc.yaml"
+check "generate-check without sqlc.yaml" fail "sqlc.yaml" sqlc    "generate" -- generate-check
+fresh
+rm -r "$proj/web"
+check "web-check without web/"           fail "web"       npm     "" -- web-check
+fresh
+rm "$proj/infra/local/docker-compose.yml"
+check "up without compose file"          fail "docker-compose.yml" compose "up -d --wait" -- up
+fresh
+rm "$proj/infra/local/docker-compose.yml"
+check "down without compose file"        fail "docker-compose.yml" compose "down -v" -- down
 
 # Go targets.
 fresh
@@ -76,29 +93,24 @@ check "test-integration" 0 "" go "test -race -tags integration -count=1 ./..." -
 
 # sqlc.
 fresh
-touch "$proj/sqlc.yaml"
 check "generate"                  0 "" sqlc "generate" -- generate
 check "generate-check, clean"     0 "" sqlc "generate
 generate" -- generate-check
 fresh
-touch "$proj/sqlc.yaml"
 FAKE_DIRTY=1 \
   check "generate-check, dirty"   fail "internal/store/db" sqlc "generate" -- generate-check
 
 # Web.
 fresh
-mkdir -p "$proj/web" && echo '{}' >"$proj/web/package.json"
 check "web-check"         0 "" npm "run lint
 run typecheck
 run test" -- web-check
 fresh
-mkdir -p "$proj/web" && echo '{}' >"$proj/web/package.json"
 FAKE_FAIL=npm \
   check "web-check, lint fails" fail "" npm "run lint" -- web-check
 
 # Compose.
 fresh
-mkdir -p "$proj/infra/local" && touch "$proj/infra/local/docker-compose.yml"
 check "up"   0 "" compose "up -d --wait" -- up
 check "down" 0 "" compose "up -d --wait
 down -v" -- down
