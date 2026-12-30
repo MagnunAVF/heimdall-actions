@@ -20,6 +20,11 @@ Then read CLAUDE.md, any nested CLAUDE.md for the files in scope, and the curren
 (CLAUDE.md, "Current focus"). In `changed` scope also read the plan of the issue
 (`docs/plans/ENG-<n>-*.md`): the choices approved there are not findings.
 
+**In CI** you have only Read, Grep and Glob, and these files replace the commands:
+`.review-input/scope.txt` (the scope), `.review-input/diff.patch` (the changes) and
+`.review-input/security-scan.md` (the scan report). On a PR, `.claude/` and `CLAUDE.md` in the
+working tree are the versions on dev; the PR's own versions are under `.claude-pr/`.
+
 ## 2. Verify before reporting
 
 - Open the source file and confirm each finding there. Take line numbers from the file, not from

@@ -42,6 +42,14 @@ done
 
 expect "the shared rules resolve the scope" grep -qF "scripts/review-scope.sh" "$root/.claude/review-rules.md"
 
+# CI: all three agents run, they can only read, and no hook runs code from the pull request.
+for name in reviewer security-reviewer qa-reviewer; do
+  expect "the workflow runs $name" grep -q "\"$name\"" "$workflow"
+done
+expect "CI agents get read-only tools" grep -qF -- '--tools "Read,Grep,Glob"' "$workflow"
+expect "CI agents run without hooks" grep -qF '"disableAllHooks": true' "$workflow"
+expect "CI skips forks" grep -qF 'head.repo.full_name == github.repository' "$workflow"
+
 # Every agent named by the skill or the workflow exists.
 for ref in $(grep -ohE '\b([a-z]+-)?reviewer\b' "$skill" "$workflow" 2>/dev/null | sort -u); do
   expect "$ref is named but has no file" test -f "$agents/$ref.md"
