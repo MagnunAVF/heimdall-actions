@@ -79,14 +79,16 @@ done
 rm -f "$sample"
 
 # Run the publish step itself (the last one in the file) with a made-up agent log, without a PR.
-# publish <report> [dir]: dir holds the scripts/ to use, this repository by default.
+# publish <report> [dir]: prints the summary page and leaves the job log in $joblog. dir holds the
+# scripts/ to use, this repository by default.
+joblog=$(mktemp)
 step=$(awk '/name: Publish the report/ { f = 1 } f && r { sub(/^          /, ""); print } f && /run: \|/ { r = 1 }' "$workflow")
 publish() {
   local dir
   dir=$(mktemp -d)
   jq -n --arg r "$1" '[{type: "result", subtype: "success", result: $r}]' >"$dir/log.json"
   (cd "${2:-$root}" && AGENT=reviewer PR="" SHA=0123456789 LOG="$dir/log.json" RUNNER_TEMP="$dir" \
-    GITHUB_STEP_SUMMARY="$dir/summary.md" bash -e -c "$step" >/dev/null 2>&1) && cat "$dir/summary.md"
+    GITHUB_STEP_SUMMARY="$dir/summary.md" bash -e -c "$step" >"$joblog" 2>/dev/null) && cat "$dir/summary.md"
   rm -rf "$dir"
 }
 good=$(publish 'See `Makefile:1`.')
@@ -105,6 +107,37 @@ rm -rf "$broken"
 expect "a report is published when the citation check fails" grep -qF 'See `Makefile:1`.' <<<"$unchecked"
 expect "it says that the citations were not checked" grep -qF 'could not be checked' <<<"$unchecked"
 refute "a checked report says that" grep -qF 'could not be checked' <<<"$good"
+
+# The log has the report too, so that gh can read it. Between the stop and resume markers GitHub
+# runs no workflow commands.
+marker() { sed -n 's/^::stop-commands::\(.*\)$/\1/p' "$joblog" | head -1; }
+hostile='## Reviewer review: full
+::error::not an error
+::add-mask::Makefile'
+summary=$(publish "$hostile")
+first=$(marker)
+between=$(M="$first" awk '$0 == "::stop-commands::" ENVIRON["M"] { f = 1; next } $0 == "::" ENVIRON["M"] "::" { f = 0 } f' "$joblog")
+outside=$(M="$first" awk '$0 == "::stop-commands::" ENVIRON["M"] { f = 1 } !f; $0 == "::" ENVIRON["M"] "::" { f = 0 }' "$joblog")
+expect "the log has the report" grep -qF '## Reviewer review: full' <<<"$between"
+expect "the log has the same text as the summary" test "$between" = "$summary"
+expect "workflow commands in a report are plain text" grep -qxF '::add-mask::Makefile' <<<"$between"
+refute "report text is outside the markers" grep -qE 'not an error|add-mask' <<<"$outside"
+expect "commands work again afterwards" grep -qxF "::$first::" "$joblog"
+publish "$hostile" >/dev/null
+expect "the marker is long" test "${#first}" -ge 32
+refute "the marker repeats" test "$first" = "$(marker)"
+
+chatty=$(publish 'Status: writing the report now.
+
+## Reviewer review: changed
+
+No findings.')
+refute "text before the heading is published" grep -qF 'Status:' <<<"$chatty"
+expect "the report starts with its heading" test "$(head -1 <<<"$chatty")" = '## Reviewer review: changed'
+expect "the rest of the report is kept" grep -qF 'No findings.' <<<"$chatty"
+expect "a report without a heading is kept" grep -qF 'Line one' <<<"$(publish 'Line one
+Line two')"
+rm -f "$joblog"
 
 # Every agent named by the skill or the workflow exists.
 for ref in $(grep -ohE '\b([a-z]+-)?reviewer\b' "$skill" "$workflow" 2>/dev/null | sort -u); do
