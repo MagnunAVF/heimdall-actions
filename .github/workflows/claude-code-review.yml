@@ -1,6 +1,7 @@
 name: Claude PR review
 # On a PR into dev: the three review agents check the changed content. By hand: any agent on any
-# scope, reported in the run summary. Findings never fail the run.
+# scope, reported in the run summary. Review findings never fail the run; known vulnerabilities in
+# Go or npm fail the security-scan job.
 on:
   pull_request:
     types: [opened, synchronize]
@@ -46,6 +47,12 @@ jobs:
           esac
           end="end-$(uuidgen)"
           { echo "report<<$end"; cat "$RUNNER_TEMP/scan.md"; echo "$end"; } >>"$GITHUB_OUTPUT"
+      # Image findings only warn: some have no upstream fix (M1 decisions, ENG-18).
+      - name: Go and npm must be clean
+        run: |
+          if ! msg=$(scripts/scan-gate.sh go npm <"$RUNNER_TEMP/scan.md"); then
+            echo "::error::security-scan is not clean: ${msg//$'\n'/, }"; exit 1
+          fi
   review:
     needs: security-scan
     # Secrets are not available to forks. A failed scan must not stop the reviews.

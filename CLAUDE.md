@@ -14,7 +14,7 @@ keep this list in sync when they change.
 - Everything CI runs: `make check` (lint, generated-code diff, tests). Must pass before saying a
   task is done. Never needs a running cluster or external services.
 - One Go package's tests: `go test ./internal/<pkg> -run TestName -v`
-- Integration tests (need `make up`): `make test-integration`
+- Integration tests (need `make up`): `make test-integration`. CI runs them on every PR.
 - After editing SQL in internal/store/queries or migrations: `make generate`
 - Local dependencies (Postgres, Redis, RabbitMQ, ClickHouse, Keycloak): `make up` / `make down`
 - Local cluster: `make kind-up` / `make kind-down` (cluster name `heimdall`, context `kind-heimdall`)
@@ -100,7 +100,8 @@ through PostgreSQL (via the API) and RabbitMQ.
   `/review-agents security changed backend`. `scripts/review-scope.sh` defines them; update it when
   a new top-level directory appears.
 - CI runs all three on every push to a PR into dev and keeps one comment per agent. For any other
-  scope, run the "Claude PR review" workflow by hand. Findings do not block merging.
+  scope, run the "Claude PR review" workflow by hand. Their findings do not block merging. The
+  `security-scan` job fails on known vulnerabilities in Go or npm; image findings only warn.
 - On a PR, CI uses the agent definitions from dev, so changes to them take effect after merging.
 
 ## Planning
