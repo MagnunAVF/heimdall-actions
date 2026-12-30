@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests for the Claude Code hooks in this directory. Every case runs against a throwaway git
-# repo with no go.mod, Makefile or sqlc.yaml, so nothing touches the network or a cluster.
+# Tests for the Claude Code hooks in this directory. Every case runs in a throwaway directory, so
+# nothing touches this repository, the network or a cluster. Needs golangci-lint.
 # Run: bash .claude/hooks/hooks_test.sh
 set -u
 
@@ -59,7 +59,7 @@ run "write new migration" 0 "" before-edit.sh "$(file internal/store/migrations/
 run "edit Go source" 0 "" before-edit.sh "$(file internal/api/x.go)"
 run "edit .env.example" 0 "" before-edit.sh "$(file .env.example)"
 
-# 13. after-edit: skips tools whose setup does not exist yet.
+# 13. after-edit: skips tools whose setup is missing.
 run "Go edit without go.mod" 0 "" after-edit.sh "$(file x.go)"
 run "query edit without sqlc.yaml" 0 "" after-edit.sh "$(file internal/store/queries/q.sql)"
 
@@ -67,6 +67,45 @@ run "query edit without sqlc.yaml" 0 "" after-edit.sh "$(file internal/store/que
 run "stop hook active" 0 "" stop-check.sh '{"stop_hook_active": true}'
 echo "-- changed" >>"$repo/internal/store/migrations/00001_init.sql"
 run "dirty tree, no Makefile" 0 "" stop-check.sh '{"stop_hook_active": false}'
+
+# after-edit with the real golangci-lint and this repository's config, in a module of its own.
+# TMPDIR keeps its lock file away from a golangci-lint that `make check` runs at the same time.
+gomod="$tmp/gomod"
+mkdir -p "$gomod/bad" "$gomod/good" "$tmp/lint"
+cp "$here/../../.golangci.yml" "$gomod/"
+printf 'module example.test/x\n\ngo 1.27\n' >"$gomod/go.mod"
+printf 'package bad\n\nimport "os"\n\n// F drops an error.\nfunc F() {\n\tos.Remove("x")\n}\n' >"$gomod/bad/a.go"
+printf '// Package good is clean.\npackage good\n\n// One returns 1.\nfunc One() int { return 1 }\n' >"$gomod/good/a.go"
+gofile() { jq -nc --arg f "$gomod/$1" '{tool_input: {file_path: $f}}'; }
+export CLAUDE_PROJECT_DIR="$gomod"
+TMPDIR="$tmp/lint" run "Go edit with a lint error" 2 "errcheck" after-edit.sh "$(gofile bad/a.go)"
+TMPDIR="$tmp/lint" run "clean Go edit" 0 "" after-edit.sh "$(gofile good/a.go)"
+
+# stop-check runs `make check` when code changed. The Makefile here only records that it ran.
+stop="$tmp/stop"
+mkdir -p "$stop"
+git -C "$stop" init -q
+printf 'check:\n\t@echo ran >>"%s"; echo check-output; exit $${FAKE_EXIT:-0}\n' "$tmp/ran" >"$stop/Makefile"
+echo "package x" >"$stop/x.go"
+git -C "$stop" add . && git -C "$stop" -c user.name=t -c user.email=t@t commit -qm init
+export CLAUDE_PROJECT_DIR="$stop"
+# stops <name> <want-exit> <want-stderr> <want-runs>
+stops() {
+  : >"$tmp/ran"
+  run "$1" "$2" "$3" stop-check.sh '{"stop_hook_active": false}'
+  local runs
+  runs=$(wc -l <"$tmp/ran" | tr -d ' ')
+  if [ "$runs" = "$4" ]; then ok; else bad "$1: make check ran $runs times, want $4"; fi
+}
+stops "no changes" 0 "" 0
+echo "notes" >"$stop/notes.txt"
+stops "only a new text file" 0 "" 0
+echo "package x" >"$stop/new.go"
+stops "only a new Go file" 0 "" 1
+rm "$stop/new.go"
+echo "// changed" >>"$stop/x.go"
+stops "changed file, check passes" 0 "" 1
+FAKE_EXIT=1 stops "changed file, check fails" 2 "check-output" 1
 
 # 15-16. settings.json: valid, portable, no one-off or overlapping permissions.
 settings="$here/../settings.json"
