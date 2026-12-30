@@ -24,6 +24,10 @@ matches() {
   if grep -qxF -- "$1" <<<"$files"; then echo "$1"; return; fi
   WANT="/$1" awk '{ w = ENVIRON["WANT"]; d = length($0) - length(w); if (d > 0 && substr($0, d + 1) == w) print }' <<<"$files"
 }
+# has_folder <path>: true when a file of this repository is under that folder.
+has_folder() {
+  WANT="$1/" awk 'index($0, ENVIRON["WANT"]) == 1 { found = 1 } END { exit !found }' <<<"$files"
+}
 # fits <lines> <numbers>: true when every number is a line of the file.
 fits() {
   local n
@@ -43,9 +47,10 @@ while IFS= read -r citation; do
   path=${path#./} path=${path#.claude-pr/}
   found=$(matches "$path")
   if [ -z "$found" ]; then
-    # A bare name, or a path whose first folder is not in this repository, is a library file.
+    # A bare name, or a path whose folder is not in this repository, is a library file: Go's own
+    # library also has internal/ and cmd/.
     [[ "$path" == */* ]] || continue
-    [[ "$path" == .* ]] || grep -q "^${path%%/*}/" <<<"$files" || continue
+    [[ "$path" == .* ]] || has_folder "${path%/*}" || continue
     echo "- \`$path:$numbers\`: no such file in this repository"
     code=1
     continue

@@ -62,6 +62,8 @@ check "module cache path"  0 "" '/home/runner/go/pkg/mod/github.com/gofiber/fibe
 check "node_modules"       0 "" 'web/node_modules/keycloak-js/lib/keycloak.js:900'
 check "standard library path" 0 "" 'net/http/server.go:3012'
 check "module path without a version" 0 "" 'golang.org/x/net/http2/frame.go:20'
+check "library path under a folder name of ours" 0 "" 'internal/poll/fd_unix.go:55 internal/api.v2/x.go:3 cmd/go/internal/load/pkg.go:100'
+check "invented file in a real folder" 1 '- `internal/store/nope.go:3`: no such file in this repository' 'internal/store/nope.go:3'
 check "URL, host, image and time" 0 "" 'https://example.com/a/b.go:12 http://localhost.dev:8080/x 127.0.0.1:5432 postgres:17.12-alpine quay.io/keycloak/keycloak:26 at 12:30'
 
 check "the PR version of .claude is used" 0 "" '.claude/rules.md:30'

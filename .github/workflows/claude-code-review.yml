@@ -166,7 +166,10 @@ jobs:
               } >"$report.checked"
               mv "$report.checked" "$report"
               ;;
-            *) echo "::warning::the citations could not be checked" ;;
+            *)
+              echo "::warning::the citations could not be checked"
+              printf '\n> [!WARNING]\n> The citations in this report could not be checked.\n' >>"$report"
+              ;;
           esac
           printf '\n\n<sub>%s on commit %s</sub>\n' "$AGENT" "${SHA:0:7}" >>"$report"
           cat "$report" >>"$GITHUB_STEP_SUMMARY"
