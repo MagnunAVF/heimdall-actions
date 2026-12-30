@@ -5,7 +5,7 @@
 
 services:
   postgres:
-    image: postgres:17.11-alpine
+    image: postgres:17.12-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-heimdall}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-heimdall}
@@ -21,7 +21,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:8.10.2-alpine
+    image: redis:8.12.2-alpine
     # redis-cli reads REDISCLI_AUTH, so the healthcheck needs no password on its command line.
     command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-heimdall}
     environment:
@@ -37,7 +37,7 @@ services:
       retries: 10
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.1
+    image: quay.io/keycloak/keycloak:26.8.4
     # start-dev keeps its own file database in /opt/keycloak/data. --import-realm loads the
     # heimdall realm (keycloak/README.md) unless the volume already has it.
     command: start-dev --import-realm

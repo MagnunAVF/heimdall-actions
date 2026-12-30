@@ -35,3 +35,16 @@ clean. `make check` and `make test-integration` (against the updated stack) guar
 - Vulnerabilities left in the PostgreSQL and Redis images are accepted for now: the newest tags of
   those version lines still have them, and the containers run only locally, on `127.0.0.1`.
 - The local stack is updated in place, without `make down`, which would delete its data.
+
+## Result (2026-12-30)
+
+| Part | Before | After |
+|---|---|---|
+| go | 6 reachable vulnerabilities (with 1.27.4) | clean |
+| npm | 1 moderate | clean |
+| repo | clean | clean |
+| Keycloak | 15 CVEs, 2 critical | clean |
+| PostgreSQL | 63 CVEs, 1 critical | 31 CVEs, 1 critical (accepted, see the M1 decisions) |
+| Redis | 5 CVEs | 3 CVEs (accepted) |
+
+`make check` and `make test-integration` pass on the updated versions.
