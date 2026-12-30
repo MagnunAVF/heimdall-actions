@@ -2,9 +2,9 @@
 
 ## Current focus
 
-M1 (infrastructure core and authentication) closes with ENG-20 and ENG-21; its plan is
-docs/milestones/M1.md. Next is M2; its plan, docs/milestones/M2.md, does not exist until
-/plan-milestone M2 creates it, so do not start M2 work before that.
+M1 (infrastructure core and authentication) is done; its plan is docs/milestones/M1.md. Next is M2;
+its plan, docs/milestones/M2.md, does not exist until /plan-milestone M2 creates it, so do not start
+M2 work before that.
 Roadmap: docs/plans/ROADMAP.md. Milestone plans: docs/milestones/M<k>.md (created by
 /plan-milestone). Local stack: Docker Compose for single components, `kind` for the cluster.
 
@@ -22,7 +22,8 @@ Keep this list in sync with the Makefile (`scripts/docs_test.sh` checks the targ
   volumes, so the database starts empty next time.
 - The API: `go run ./cmd/api -migrate` (needs `make up`; listens on :8081; `-migrate` applies
   pending migrations first)
-- Frontend (inside web/): `npm run dev`, `npm test`, `npm run lint`, `npm run typecheck`
+- Frontend (inside web/): `npm run dev`, `npm test`, `npm run lint`, `npm run typecheck`. CI uses the
+  Node.js version in web/.node-version.
 - One script or hook test: `bash scripts/<name>_test.sh`, `bash .claude/hooks/hooks_test.sh`
 - Known vulnerabilities, secrets, unsafe config: `make security-scan`, or some parts with
   `scripts/security-scan.sh go npm repo images`. Needs the network and Docker; not in `make check`.
@@ -114,7 +115,9 @@ through PostgreSQL (via the API) and RabbitMQ.
   `/review-agents security changed backend`. `scripts/review-scope.sh` defines them; update it when
   a new top-level directory appears.
 - CI runs all three on every push to a PR into dev and keeps one comment per agent. For any other
-  scope, run the "Claude PR review" workflow by hand. Their findings do not block merging. The
+  scope, run the "Claude PR review" workflow by hand
+  (`gh workflow run claude-code-review.yml --ref dev -f scope=full`) and read the reports with
+  `gh run view <run-id> --log`. Their findings do not block merging. The
   `security-scan` job fails on known vulnerabilities in Go or npm; image findings only warn.
 - On a PR, CI uses the agent definitions from dev, so changes to them take effect after merging.
 - In CI the agents get the PR title and description, the scan report and a diff with real line numbers
