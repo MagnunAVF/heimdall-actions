@@ -47,4 +47,13 @@ clean. `make check` and `make test-integration` (against the updated stack) guar
 | PostgreSQL | 63 CVEs, 1 critical | 31 CVEs, 1 critical (accepted, see the M1 decisions) |
 | Redis | 5 CVEs | 3 CVEs (accepted) |
 
-`make check` and `make test-integration` pass on the updated versions.
+How this was checked:
+
+- **CVE counts:** `scripts/security-scan.sh images`, which counts HIGH and CRITICAL vulnerabilities that
+  have a fix. The `security-scan` job on the pull request reports the same: 31 for PostgreSQL (30 in
+  `gosu`, 1 in busybox) and 3 for Redis. Counts change as new CVEs are published.
+- **Tests:** `make check` passes locally and in CI. `make test-integration` passes locally against the
+  updated stack (`make up`); CI does not run it (M1 decision, 2026-10-15). The output is in the pull
+  request.
+- **`go.sum`:** the extra changes come from `go mod tidy`, which was not run when ENG-17 added
+  `govulncheck`. Running it on dev without the Go update gives the same file.
