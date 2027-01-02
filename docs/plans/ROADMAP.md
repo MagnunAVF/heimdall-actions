@@ -70,13 +70,17 @@ Suggested order: 2.0 and 2.4 first, then 2.2 (after 2.0) in parallel with 2.6 an
 
 Build the standalone Go worker service responsible for consuming queued jobs and orchestrating the actual execution within the Kubernetes cluster.
 
-- **Issue 3.1: Worker Initialization & RabbitMQ Consumer:** Bootstrap the Go worker module, connect to RabbitMQ, and implement a robust consumer with acknowledgment handling to process incoming job requests safely.
+- **Issue 3.1: Worker Initialization & RabbitMQ Consumer:** Bootstrap the Go worker module, connect to RabbitMQ, and implement a robust consumer with acknowledgment handling to process incoming job requests safely. Limit the retries and send messages that keep failing to the dead-letter queue from Issue 2.2. The same message can arrive more than once, so processing must be idempotent per execution UUID.
 
 - **Issue 3.2: Kubernetes API Integration:** Integrate `client-go` into the worker to authenticate with the target Kubernetes cluster (using service accounts or local kubeconfig) and manage cluster resources.
 
-- **Issue 3.3: Dynamic K8s Job Spawning:** Write the logic to translate the consumed job payload into a Kubernetes `batch/v1` Job definition, injecting the shell script as a ConfigMap or inline command into the validated container image, and submit it to the cluster.
+- **Issue 3.3: Dynamic K8s Job Spawning:** Write the logic to translate the consumed job payload into a Kubernetes `batch/v1` Job definition, injecting the shell script as a ConfigMap or inline command into the validated container image, and submit it to the cluster. Check the image against the whitelist again before creating the Job (through the API, see Issue 3.5), set a time limit (`activeDeadlineSeconds`), and apply resource limits and a restricted security context.
 
 - **Issue 3.4: Execution State Sync:** Implement a watcher in the Go worker to monitor the Kubernetes Job status (Running, Succeeded, Failed) and update the central PostgreSQL database via the API.
+
+- **Issue 3.5: Worker Access to the API:** Give the worker its own Keycloak service account (client credentials) and create the internal API endpoints it needs: check an image against the whitelist and update the status of an execution. Users must not be able to call them. Issues 3.3 and 3.4 depend on this one.
+
+- **Issue 3.6: Execution Cancellation:** Add a "Cancelled" execution status and an API endpoint to cancel a pending or running execution. The worker must skip a cancelled execution that is still queued, and delete the Kubernetes Job of one that is already running. The API never talks to Kubernetes, so the request reaches the worker through RabbitMQ.
 
 ## Milestone 4: Observability & Log Streaming
 
