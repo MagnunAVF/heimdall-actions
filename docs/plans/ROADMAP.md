@@ -50,11 +50,21 @@ Establish the foundational services, database schemas, and secure access control
 
 Develop the API layer responsible for accepting workflow definitions, validating execution parameters, and routing them to the message broker.
 
-- **Issue 2.1: Image Whitelist & Payload Validation:** Implement the business logic within the Fiber API to receive the job payload (shell script and target image) and validate the requested image against a pre-approved list (checking the Redis cache before querying PostgreSQL).
+- **Issue 2.0: Local RabbitMQ:** Add RabbitMQ to the Docker Compose stack (pinned image, healthcheck, named volume, `.env.example`) and to the integration tests. Issue 6.1 covers only the deployment to the cluster.
 
-- **Issue 2.2: RabbitMQ Publisher Integration:** Configure the Go RabbitMQ client within the Fiber API to establish a persistent connection and publish validated job payloads to a dedicated execution exchange/queue.
+- **Issue 2.1: Image Whitelist & Payload Validation:** Implement the business logic within the Fiber API to receive the job payload (shell script and target image) and validate the requested image against a pre-approved list (checking the Redis cache before querying PostgreSQL). Limit the script and request sizes, and map the shared errors to consistent 400, 403, 404, 409 and 503 responses.
 
-- **Issue 2.3: Execution State Tracking:** Create the REST endpoints to trigger a job, generate a unique execution UUID, save the initial "Pending" state to PostgreSQL, and return the tracking ID to the frontend.
+- **Issue 2.2: RabbitMQ Publisher Integration:** Configure the Go RabbitMQ client within the Fiber API to establish a persistent connection and publish validated job payloads to a dedicated execution exchange/queue. Use publisher confirms, automatic reconnection, durable queues and a dead-letter queue. Define a versioned message format that carries the execution UUID, image and script, and allows headers (Issue 6.4 uses them for trace context). Decide whether `/readyz` checks RabbitMQ.
+
+- **Issue 2.3: Execution State Tracking:** Create the REST endpoints to trigger a saved pipeline, generate a unique execution UUID, save the initial "Pending" state to PostgreSQL, and return the tracking ID to the frontend. Add endpoints to get one execution and to list a pipeline's executions, with pagination. Record when each execution is published and republish the ones that were saved but never sent, so that a crash between the two steps does not leave a job stuck. Accept an idempotency key, so that a trigger submitted twice creates one execution.
+
+- **Issue 2.4: Project Access API:** Create the endpoints to create and list projects and to manage their members. The creator becomes the owner. Enforce the owner, developer and viewer roles on every project route through the Redis role cache, and invalidate it when a membership changes. Make sure the user row exists on any authenticated route, not only after a call to `/me`.
+
+- **Issue 2.5: Pipeline API:** Create the endpoints to create, read, update and list the pipelines of a project. A pipeline holds the image and the shell script, validated as in Issue 2.1.
+
+- **Issue 2.6: Image Whitelist Management:** Create an endpoint that lists the allowed images for any authenticated user, and endpoints to add and remove images for the Keycloak `admin` role only. Invalidate the Redis cache on every change.
+
+Suggested order: 2.0 and 2.4 first, then 2.2 (after 2.0) in parallel with 2.6 and 2.1 (after 2.4), then 2.5 (after 2.1), and 2.3 last.
 
 ## Milestone 3: Kubernetes Worker Implementation
 
