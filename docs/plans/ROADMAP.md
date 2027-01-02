@@ -115,3 +115,5 @@ Create the deployment configurations for the cluster and implement monitoring to
 - **Issue 6.4: OpenTelemetry Instrumentation:** Instrument the React frontend, Go Fiber API, and Go Worker with OpenTelemetry SDKs to automatically propagate context and trace requests from the initial user click, through the message broker, down to the Kubernetes job execution.
 
 - **Issue 6.5: Distributed Tracing Backend:** Deploy an OpenTelemetry-compatible backend (such as Jaeger or Grafana Tempo) to the local `kind` cluster to collect, store, and visualize the distributed traces, integrating it into the Grafana UI.
+
+- **Issue 6.6: API Rate Limits:** Limit the requests per user on the API, with a stricter limit on triggering executions, before the first deployment outside local development. Keep the counters in Redis so that the limits hold across API replicas, and answer 429 with `Retry-After`.
