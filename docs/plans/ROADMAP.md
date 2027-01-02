@@ -96,11 +96,11 @@ Implement the high-throughput logging pipeline to capture, store, and stream exe
 
 Complete the user interface, allowing developers to manage projects, trigger builds, and monitor executions live.
 
-- **Issue 5.1: Pipeline Management UI:** Build the React views to display projects, list past executions, and provide a form to submit new jobs (selecting an image from the validated dropdown and inputting a shell script).
+- **Issue 5.1: Pipeline Management UI:** Build the React views to display and create projects, manage their members, list past executions, and provide a form to save a pipeline (selecting an image from the validated dropdown and inputting a shell script) and trigger it.
 
 - **Issue 5.2: Live Terminal Component:** Develop a terminal-like React component that connects to the Fiber SSE endpoint, rendering the incoming log stream in real-time with auto-scrolling capabilities.
 
-- **Issue 5.3: Execution Status Dashboard:** Implement polling or WebSockets on the frontend to reflect the real-time execution status (Pending, Running, Success, Failed) alongside the live logs.
+- **Issue 5.3: Execution Status Dashboard:** Implement polling or WebSockets on the frontend to reflect the real-time execution status (Pending, Running, Success, Failed, Cancelled) alongside the live logs, with a button to cancel an execution that has not finished (Issue 3.6).
 
 ## Milestone 6: Infrastructure as Code & System Observability
 
