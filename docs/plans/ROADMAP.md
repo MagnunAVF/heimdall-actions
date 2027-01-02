@@ -62,7 +62,7 @@ Develop the API layer responsible for accepting workflow definitions, validating
 
 - **Issue 2.5: Pipeline API:** Create the endpoints to create, read, update and list the pipelines of a project. A pipeline holds the image and the shell script, validated as in Issue 2.1. Every route uses the role check of Issue 2.4, with tests for a non-member and for a viewer who tries to write.
 
-- **Issue 2.6: Image Whitelist Management:** Create an endpoint that lists the allowed images for any authenticated user, and endpoints to add and remove images for the Keycloak `admin` role only. Invalidate the Redis cache on every change.
+- **Issue 2.6: Image Whitelist Management:** Create an endpoint that lists the allowed images for any authenticated user, and endpoints to add and remove images for the Keycloak `admin` role only. Invalidate the Redis cache on every change. Entries can be tags or digests and must match exactly. A tag can later point to other content: accept that risk for local development and recommend digests to admins.
 
 Order: 2.0 and 2.4 depend on nothing and can run in parallel. 2.2 comes after 2.0, 2.6 after 2.4, 2.1 after 2.6 (both touch the whitelist cache), 2.5 after 2.1, and 2.3 after 2.2 and 2.5.
 
