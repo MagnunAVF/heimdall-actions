@@ -52,11 +52,11 @@ Develop the API layer responsible for accepting workflow definitions, validating
 
 - **Issue 2.0: Local RabbitMQ:** Add RabbitMQ to the Docker Compose stack (pinned image, healthcheck, named volume, `.env.example`) and to the integration tests. Issue 6.1 covers only the deployment to the cluster.
 
-- **Issue 2.1: Image Whitelist & Payload Validation:** Implement the business logic within the Fiber API to receive the job payload (shell script and target image) and validate the requested image against a pre-approved list (checking the Redis cache before querying PostgreSQL). Limit the script and request sizes, and map the shared errors to consistent 400, 403, 404, 409 and 503 responses.
+- **Issue 2.1: Image Whitelist & Payload Validation:** Implement the validation logic that Issues 2.3 and 2.5 reuse for a pipeline's shell script and target image; it adds no endpoint of its own. Validate the requested image against a pre-approved list (checking the Redis cache before querying PostgreSQL). Limit the script and request sizes, and map the shared errors to consistent 400, 403, 404, 409 and 503 responses.
 
 - **Issue 2.2: RabbitMQ Publisher Integration:** Configure the Go RabbitMQ client within the Fiber API to establish a persistent connection and publish validated job payloads to a dedicated execution exchange/queue. Use publisher confirms, automatic reconnection, durable queues and a dead-letter queue. Define a versioned message format that carries the execution UUID, image and script, and allows headers (Issue 6.4 uses them for trace context). Decide whether `/readyz` checks RabbitMQ.
 
-- **Issue 2.3: Execution State Tracking:** Create the REST endpoints to trigger a saved pipeline, generate a unique execution UUID, save the initial "Pending" state to PostgreSQL, and return the tracking ID to the frontend. Add endpoints to get one execution and to list a pipeline's executions, with pagination. Record when each execution is published and republish the ones that were saved but never sent, so that a crash between the two steps does not leave a job stuck. Accept an idempotency key, so that a trigger submitted twice creates one execution.
+- **Issue 2.3: Execution State Tracking:** Create the REST endpoints to trigger a saved pipeline, generate a unique execution UUID, save the initial "Pending" state to PostgreSQL, and return the tracking ID to the frontend. Add endpoints to get one execution and to list a pipeline's executions, with pagination. Record when each execution is published and republish the ones that are still pending but were never sent, so that a crash between the two steps does not leave a job stuck. Accept an idempotency key, unique per user and pipeline, so that a trigger submitted twice creates one execution and a key never returns another user's execution. A finished status (Succeeded or Failed) can never change.
 
 - **Issue 2.4: Project Access API:** Create the endpoints to create and list projects and to manage their members. The creator becomes the owner. Enforce the owner, developer and viewer roles on every project route through the Redis role cache, and invalidate it when a membership changes. Make sure the user row exists on any authenticated route, not only after a call to `/me`.
 
@@ -64,7 +64,7 @@ Develop the API layer responsible for accepting workflow definitions, validating
 
 - **Issue 2.6: Image Whitelist Management:** Create an endpoint that lists the allowed images for any authenticated user, and endpoints to add and remove images for the Keycloak `admin` role only. Invalidate the Redis cache on every change.
 
-Suggested order: 2.0 and 2.4 first, then 2.2 (after 2.0) in parallel with 2.6 and 2.1 (after 2.4), then 2.5 (after 2.1), and 2.3 last.
+Order: 2.0 and 2.4 depend on nothing and can run in parallel. 2.2 comes after 2.0, 2.6 after 2.4, 2.1 after 2.6 (both touch the whitelist cache), 2.5 after 2.1, and 2.3 after 2.2 and 2.5.
 
 ## Milestone 3: Kubernetes Worker Implementation
 
@@ -78,9 +78,11 @@ Build the standalone Go worker service responsible for consuming queued jobs and
 
 - **Issue 3.4: Execution State Sync:** Implement a watcher in the Go worker to monitor the Kubernetes Job status (Running, Succeeded, Failed) and update the central PostgreSQL database via the API.
 
-- **Issue 3.5: Worker Access to the API:** Give the worker its own Keycloak service account (client credentials) and create the internal API endpoints it needs: check an image against the whitelist and update the status of an execution. Users must not be able to call them. Issues 3.3 and 3.4 depend on this one.
+- **Issue 3.5: Worker Access to the API:** Give the worker its own Keycloak service account (client credentials) and create the internal API endpoints it needs: check an image against the whitelist, read the status of an execution and update it. An update to an execution that already finished is rejected. Users must not be able to call these endpoints.
 
-- **Issue 3.6: Execution Cancellation:** Add a "Cancelled" execution status and an API endpoint to cancel a pending or running execution. The worker must skip a cancelled execution that is still queued, and delete the Kubernetes Job of one that is already running. The API never talks to Kubernetes, so the request reaches the worker through RabbitMQ.
+- **Issue 3.6: Execution Cancellation:** Add a "Cancelled" execution status and an API endpoint to cancel a pending or running execution. The worker must skip a cancelled execution that is still queued, and delete the Kubernetes Job of one that is already running. The API never talks to Kubernetes, so the request reaches the worker through RabbitMQ. "Cancelled" is a finished status: a late update from the worker cannot overwrite it, and a cancelled execution is never republished. The worker reads the status before creating the Job, and deletes the Job if its "Running" update is rejected because the execution was cancelled.
+
+Order: 3.1, 3.2 and 3.5 come first. 3.3 comes after all three, 3.4 after 3.3, and 3.6 after 3.4.
 
 ## Milestone 4: Observability & Log Streaming
 
